@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Student, AdmissionWizardPayload } from "../../../../types/students";
 import { School } from "../../../../types/school";
+import { formatStudentFullName } from "../../../../utils/studentName";
 import { useNavigate } from "react-router-dom";
 import { PrintAdmissionForm } from "./PrintAdmissionForm";
 
@@ -142,7 +143,11 @@ export const StudentAdmissionSuccess: React.FC<SuccessProps> = ({
           )}
           <div className="flex-1 min-w-0">
             <h2 className="text-xl font-bold text-slate-900 truncate">
-              {student.first_name} {student.middle_name ? `${student.middle_name} ` : ""}{student.last_name}
+              {formatStudentFullName(
+                student.first_name,
+                student.middle_name,
+                student.last_name
+              )}
             </h2>
             <div className="flex items-center gap-2 text-xs text-slate-600 flex-wrap mt-0.5">
               <span className="font-semibold text-slate-800">

@@ -55,6 +55,7 @@ export interface Student {
   status_reason?: string | null;
   house?: string | null;
   medium?: string | null;
+  previous_year_balance_paise?: number;
   import_batch_id?: string | null;
   deleted_at?: string | null;
   deleted_by?: string | null;
@@ -89,6 +90,7 @@ export interface StudentInput {
   sr_no?: string;
   apaar_id?: string;
   admission_no?: string;
+  previous_year_balance_paise?: number;
 }
 
 /**
@@ -731,6 +733,8 @@ export interface ParentLookupResult {
   found: boolean;
   parent?: Parent;
   linked_students?: { id: string; first_name: string; last_name: string; class_name?: string }[];
+  address?: StudentAddressInput | null;
+  permanent_address?: StudentAddressInput | null;
 }
 
 /**
@@ -820,6 +824,7 @@ export interface AdmissionWizardPayload {
   step8_fee?: {
     fee_structure_id?: string;
     discount_concession?: string;
+    previous_year_balance_rupees?: number;
   };
 }
 

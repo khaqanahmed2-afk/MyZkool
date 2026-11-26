@@ -274,15 +274,30 @@ export const StudentWizardStep3Academic: React.FC<Step3Props> = ({
                   max="100"
                   step="0.1"
                   value={data.previous_school?.result_percent !== undefined && !Number.isNaN(data.previous_school.result_percent) ? data.previous_school.result_percent : ""}
-                  onChange={(e) =>
-                    onChange({
-                      previous_school: {
-                        ...data.previous_school,
-                        school_name: data.previous_school?.school_name || "",
-                        result_percent: e.target.value && !isNaN(Number(e.target.value)) ? Number(e.target.value) : undefined,
-                      },
-                    })
-                  }
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (!raw) {
+                      onChange({
+                        previous_school: {
+                          ...data.previous_school,
+                          school_name: data.previous_school?.school_name || "",
+                          result_percent: undefined,
+                        },
+                      });
+                      return;
+                    }
+                    const num = Number(raw);
+                    if (!Number.isNaN(num)) {
+                      const clamped = Math.max(0, Math.min(100, num));
+                      onChange({
+                        previous_school: {
+                          ...data.previous_school,
+                          school_name: data.previous_school?.school_name || "",
+                          result_percent: clamped,
+                        },
+                      });
+                    }
+                  }}
                   placeholder="e.g. 88.5"
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#2158E0]"
                 />

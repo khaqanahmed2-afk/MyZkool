@@ -1,8 +1,10 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { Printer, X, Download, School as SchoolIcon, CheckCircle2, Clock, AlertCircle } from "lucide-react";
 import type { Student, AdmissionWizardPayload, StudentProfile } from "../../../../types/students";
 import type { School } from "../../../../types/school";
 import { maskAadhaar } from "../../../../utils/aadhaarValidation";
+import { formatStudentFullName } from "../../../../utils/studentName";
 
 interface PrintAdmissionFormProps {
   isOpen: boolean;
@@ -42,7 +44,7 @@ export const PrintAdmissionForm: React.FC<PrintAdmissionFormProps> = ({
   const firstName = student?.first_name || profile?.first_name || payload?.step1_basic.first_name || "";
   const middleName = student?.middle_name || profile?.middle_name || payload?.step1_basic.middle_name || "";
   const lastName = student?.last_name || profile?.last_name || payload?.step1_basic.last_name || "";
-  const fullName = `${firstName} ${middleName ? `${middleName} ` : ""}${lastName}`.trim();
+  const fullName = formatStudentFullName(firstName, middleName, lastName);
 
   const dob = student?.dob || profile?.dob || payload?.step1_basic.dob || "";
   const gender = student?.gender || profile?.gender || payload?.step1_basic.gender || "male";
@@ -122,29 +124,48 @@ export const PrintAdmissionForm: React.FC<PrintAdmissionFormProps> = ({
     ? `${school.address}, ${school.city || ""}, ${school.state || ""} - ${school.pin_code || ""}`
     : "123 Knowledge Park, Education Hub";
   const schoolContact = school?.contact_phone ? `Tel: ${school.contact_phone} | Email: ${school.official_email || "info@school.edu"}` : "";
-  const schoolBoard = school?.affiliation_board ? `Affiliated to ${school.affiliation_board.toUpperCase()}` : "Recognised Institution";
+  const schoolBoard = school?.affiliation_board
+    ? school?.affiliation_number
+      ? `Affiliated to ${school.affiliation_board.toUpperCase()} (${school.affiliation_number})`
+      : `Affiliated to ${school.affiliation_board.toUpperCase()}`
+    : "Recognised Institution";
 
   const handlePrint = () => {
     window.print();
   };
 
-  return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex justify-center p-2 sm:p-4 md:p-6 print:p-0 print:bg-white print:static print:inset-auto">
+  const modalContent = (
+    <div className="admission-print-portal-root fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex justify-center p-2 sm:p-4 md:p-6 print:p-0 print:bg-white print:static print:inset-auto print:block print:overflow-visible">
       {/* Print-specific style tag */}
       <style>{`
         @media print {
           @page {
             size: A4 portrait;
-            margin: 10mm 12mm 10mm 12mm;
+            margin: 7mm 9mm;
           }
-          body {
+          html, body {
             background: white !important;
             color: #111827 !important;
-            font-size: 11px !important;
+            margin: 0 !important;
+            padding: 0 !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
-          /* Hide all application UI */
+          /* Hide the entire application shell, success screen, and all non-print UI */
+          body > *:not(.admission-print-portal-root) {
+            display: none !important;
+          }
+          .admission-print-portal-root {
+            position: static !important;
+            inset: auto !important;
+            display: block !important;
+            width: 100% !important;
+            height: auto !important;
+            overflow: visible !important;
+            background: white !important;
+            padding: 0 !important;
+            margin: 0 !important;
+          }
           header, nav, aside, footer, .no-print, [role="navigation"] {
             display: none !important;
           }
@@ -155,6 +176,15 @@ export const PrintAdmissionForm: React.FC<PrintAdmissionFormProps> = ({
             margin: 0 !important;
             width: 100% !important;
             max-width: 100% !important;
+            font-size: 9.5px !important;
+            line-height: 1.25 !important;
+          }
+          .print-container table {
+            font-size: 9.5px !important;
+          }
+          .print-container th,
+          .print-container td {
+            padding: 2.5px 6px !important;
           }
           .page-break-avoid {
             break-inside: avoid !important;
@@ -175,14 +205,14 @@ export const PrintAdmissionForm: React.FC<PrintAdmissionFormProps> = ({
             <button
               type="button"
               onClick={handlePrint}
-              className="px-4 py-1.5 bg-[#2158E0] hover:bg-blue-600 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-xs"
+              className="px-4 py-1.5 bg-[#2158E0] hover:bg-blue-600 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
               <Printer className="w-4 h-4" /> Print Document
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-white transition"
+              className="p-1.5 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-white transition cursor-pointer"
               aria-label="Close preview"
             >
               <X className="w-5 h-5" />
@@ -191,34 +221,34 @@ export const PrintAdmissionForm: React.FC<PrintAdmissionFormProps> = ({
         </div>
 
         {/* The Printable Page Content */}
-        <div className="p-8 sm:p-10 text-slate-900 bg-white print:p-0 space-y-6 print-container text-[11px] leading-tight">
+        <div className="p-6 sm:p-7 text-slate-900 bg-white print:p-0 space-y-2.5 print-container text-[10px] leading-snug">
           {/* Header */}
-          <div className="border-b-2 border-slate-900 pb-4">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-center gap-4">
+          <div className="border-b-2 border-slate-900 pb-2">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
                 {schoolLogo ? (
                   <img
                     src={schoolLogo}
                     alt={schoolName}
-                    className="w-16 h-16 object-contain"
+                    className="w-12 h-12 object-contain"
                   />
                 ) : (
-                  <div className="w-14 h-14 rounded-xl border-2 border-slate-900 flex items-center justify-center text-slate-900">
-                    <SchoolIcon className="w-8 h-8" />
+                  <div className="w-12 h-12 rounded-lg border-2 border-slate-900 flex items-center justify-center text-slate-900">
+                    <SchoolIcon className="w-7 h-7" />
                   </div>
                 )}
                 <div>
-                  <h1 className="text-xl font-bold tracking-tight uppercase text-slate-950 font-serif">
+                  <h1 className="text-lg font-bold tracking-tight uppercase text-slate-950 font-serif leading-tight">
                     {schoolName}
                   </h1>
-                  <p className="text-[10px] text-slate-600 font-medium tracking-wide">
+                  <p className="text-[9.5px] text-slate-600 font-medium tracking-wide">
                     {schoolBoard}
                   </p>
-                  <p className="text-[10px] text-slate-600 mt-0.5">
+                  <p className="text-[9.5px] text-slate-600">
                     {schoolAddress}
                   </p>
                   {schoolContact && (
-                    <p className="text-[10px] text-slate-500">
+                    <p className="text-[9.5px] text-slate-500">
                       {schoolContact}
                     </p>
                   )}
@@ -226,19 +256,19 @@ export const PrintAdmissionForm: React.FC<PrintAdmissionFormProps> = ({
               </div>
 
               {/* Admission Badge & Photo Box */}
-              <div className="flex items-start gap-4">
+              <div className="flex items-start gap-3">
                 <div className="text-right">
-                  <div className="inline-block border-2 border-slate-900 bg-slate-50 px-3 py-1.5 rounded-sm text-center">
-                    <p className="text-[9px] uppercase font-bold text-slate-600 tracking-wider">Admission Number</p>
-                    <p className="font-mono text-sm font-extrabold text-slate-950">{admissionNo}</p>
+                  <div className="inline-block border-2 border-slate-900 bg-slate-50 px-2.5 py-1 rounded-sm text-center">
+                    <p className="text-[8.5px] uppercase font-bold text-slate-600 tracking-wider">Admission Number</p>
+                    <p className="font-mono text-xs font-extrabold text-slate-950">{admissionNo}</p>
                   </div>
-                  <p className="text-[10px] text-slate-500 mt-1 font-medium">
+                  <p className="text-[9.5px] text-slate-500 mt-1 font-medium">
                     Date: <strong>{admissionDate}</strong>
                   </p>
                 </div>
 
                 {/* Passport Photo */}
-                <div className="w-24 h-28 border border-slate-400 bg-slate-50 flex flex-col items-center justify-center text-center p-1 text-[9px] text-slate-400 shrink-0">
+                <div className="w-20 h-24 border border-slate-400 bg-slate-50 flex flex-col items-center justify-center text-center p-1 text-[8.5px] text-slate-400 shrink-0">
                   {photoUrl ? (
                     <img
                       src={photoUrl}
@@ -252,8 +282,8 @@ export const PrintAdmissionForm: React.FC<PrintAdmissionFormProps> = ({
               </div>
             </div>
 
-            <div className="text-center mt-3 pt-2 border-t border-slate-200">
-              <span className="inline-block uppercase tracking-widest text-xs font-black bg-slate-900 text-white px-4 py-0.5 rounded-xs">
+            <div className="text-center mt-2 pt-1.5 border-t border-slate-200">
+              <span className="inline-block uppercase tracking-widest text-[10.5px] font-black bg-slate-900 text-white px-3.5 py-0.5 rounded-xs">
                 Student Admission Form
               </span>
             </div>
@@ -498,38 +528,38 @@ export const PrintAdmissionForm: React.FC<PrintAdmissionFormProps> = ({
           </div>
 
           {/* Section 7: Parent Declaration */}
-          <div className="border border-slate-300 p-3 bg-slate-50 rounded-xs space-y-2 page-break-avoid">
-            <p className="font-bold text-[10.5px] uppercase tracking-wide text-slate-900">
+          <div className="border border-slate-300 p-2 bg-slate-50 rounded-xs space-y-1 page-break-avoid">
+            <p className="font-bold text-[9.5px] uppercase tracking-wide text-slate-900">
               Parent / Guardian Declaration & Undertaking
             </p>
-            <p className="text-[9.5px] text-slate-700 leading-normal text-justify">
+            <p className="text-[9px] text-slate-700 leading-snug text-justify">
               I hereby solemnly declare that all statements made in this application are true, complete, and correct to the best of my knowledge and belief. I agree to conform to the discipline, rules, fee payment schedules, and regulations of {schoolName}. I understand that school admission is subject to verification of original certificates and documents.
             </p>
           </div>
 
           {/* Section 8: Signatures & Verification Area */}
-          <div className="pt-6 grid grid-cols-3 gap-6 page-break-avoid text-center">
-            <div className="space-y-8">
-              <div className="h-10 border-b border-slate-400"></div>
+          <div className="pt-2 grid grid-cols-3 gap-5 page-break-avoid text-center">
+            <div className="space-y-1.5">
+              <div className="h-7 border-b border-slate-400"></div>
               <div>
-                <p className="font-bold text-[10px] text-slate-900">Signature of Parent / Guardian</p>
-                <p className="text-[9px] text-slate-500">Date: _______________</p>
+                <p className="font-bold text-[9.5px] text-slate-900">Signature of Parent / Guardian</p>
+                <p className="text-[8.5px] text-slate-500">Date: _______________</p>
               </div>
             </div>
 
-            <div className="space-y-8">
-              <div className="h-10 border-b border-slate-400"></div>
+            <div className="space-y-1.5">
+              <div className="h-7 border-b border-slate-400"></div>
               <div>
-                <p className="font-bold text-[10px] text-slate-900">Admission In-Charge</p>
-                <p className="text-[9px] text-slate-500">Verified & Checked</p>
+                <p className="font-bold text-[9.5px] text-slate-900">Admission In-Charge</p>
+                <p className="text-[8.5px] text-slate-500">Verified & Checked</p>
               </div>
             </div>
 
-            <div className="space-y-8">
-              <div className="h-10 border-b border-slate-400"></div>
+            <div className="space-y-1.5">
+              <div className="h-7 border-b border-slate-400"></div>
               <div>
-                <p className="font-bold text-[10px] text-slate-900">Principal / Head of Institution</p>
-                <p className="text-[9px] text-slate-500">Official Seal & Signature</p>
+                <p className="font-bold text-[9.5px] text-slate-900">Principal / Head of Institution</p>
+                <p className="text-[8.5px] text-slate-500">Official Seal & Signature</p>
               </div>
             </div>
           </div>
@@ -537,4 +567,10 @@ export const PrintAdmissionForm: React.FC<PrintAdmissionFormProps> = ({
       </div>
     </div>
   );
+
+  if (typeof document !== "undefined") {
+    return createPortal(modalContent, document.body);
+  }
+
+  return modalContent;
 };

@@ -6,6 +6,7 @@ export type SchoolType =
   | "k12"
   | "primary"
   | "middle"
+  | "upper_primary"
   | "secondary"
   | "senior_secondary"
   | "preschool"
@@ -14,11 +15,13 @@ export type SchoolType =
 export type AffiliationBoard =
   | "cbse"
   | "icse"
+  | "up_board"
   | "state_board"
   | "cambridge"
   | "ib"
   | "matriculation"
-  | "other";
+  | "other"
+  | "not_affiliated";
 
 /**
  * Persisted School entity in Supabase/PostgreSQL
@@ -28,15 +31,29 @@ export interface School {
   name: string;
   subdomain: string;
   school_type: SchoolType;
-  affiliation_board?: AffiliationBoard | string;
+  affiliation_board?: AffiliationBoard | string | null;
+  affiliation_number?: string | null;
+  udise_code?: string | null;
   official_email: string;
+  additional_emails?: string[];
   contact_phone: string;
+  additional_phones?: string[];
+  principal_name?: string | null;
+  principal_email?: string | null;
+  principal_signature_path?: string | null;
+  campus_name?: string | null;
   address: string;
+  address_line_2?: string | null;
   city: string;
-  district?: string;
+  district?: string | null;
   state: string;
   pin_code: string;
-  logo_url?: string;
+  country?: string | null;
+  logo_url?: string | null;
+  storage_limit_bytes?: number;
+  storage_used_bytes?: number;
+  institution_code?: string | null;
+  status?: string;
   onboarding_completed: boolean;
   onboarding_step: number; // 1 to 6
   created_by: string; // Auth User ID

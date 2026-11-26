@@ -57,6 +57,7 @@ const StudentBulkImport = lazy(() => import("../pages/admin/students/StudentBulk
 const StudentPromotionPipeline = lazy(() => import("../pages/admin/students/StudentPromotionPipeline"));
 const StudentTCRegister = lazy(() => import("../pages/admin/students/StudentTCRegister"));
 const StudentIdCards = lazy(() => import("../pages/admin/students/StudentIdCards"));
+const SchoolSettingsPage = lazy(() => import("../pages/admin/settings/SchoolSettingsPage"));
 const ClassesSettings = lazy(() => import("../pages/admin/settings/ClassesSettings"));
 const DataDeletionSettings = lazy(() => import("../pages/admin/settings/DataDeletionSettings"));
 
@@ -298,7 +299,8 @@ export default function AppRoutes() {
             <Route path="library" element={<ModulePlaceholder />} />
             <Route path="inventory" element={<ModulePlaceholder />} />
             <Route path="reports" element={<ModulePlaceholder />} />
-            <Route path="settings" element={<ClassesSettings />} />
+            <Route path="settings" element={<SchoolSettingsPage />} />
+            <Route path="settings/school" element={<SchoolSettingsPage />} />
             <Route path="settings/classes" element={<ClassesSettings />} />
             <Route path="settings/privacy" element={<DataDeletionSettings />} />
             <Route path="settings/deletion" element={<DataDeletionSettings />} />

@@ -1,6 +1,7 @@
 import React from "react";
 import { HeartPulse, Lock, ShieldAlert } from "lucide-react";
 import { StudentMedicalInput } from "../../../../types/students";
+import { handleCapitalizedNameChange } from "../../../../utils/studentName";
 
 interface Step6Props {
   medical?: StudentMedicalInput;
@@ -136,7 +137,9 @@ export const StudentWizardStep6Medical: React.FC<Step6Props> = ({
               id="medical-doctor-name"
               type="text"
               value={medical.doctor_name || ""}
-              onChange={(e) => onChange({ doctor_name: e.target.value })}
+              onChange={(e) =>
+                handleCapitalizedNameChange(e, (doctor_name) => onChange({ doctor_name }))
+              }
               placeholder="e.g. Dr. A. K. Sharma"
               className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#2158E0]"
             />

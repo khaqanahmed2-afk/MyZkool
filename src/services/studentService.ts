@@ -15,6 +15,21 @@
  */
 
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
+
+function toPostgresByteaHex(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  return "\\x" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function fromPostgresByteaHex(value: string): string {
+  if (!value || !value.startsWith("\\x")) return value;
+  const hex = value.slice(2);
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return new TextDecoder().decode(bytes);
+}
 import {
   Student,
   StudentInput,
@@ -1680,8 +1695,40 @@ export async function getStudentProfile(
     getStudentSiblings(schoolId, studentId),
   ]);
 
+  // Fetch sensitive summary (masked last4 + hash only, never raw ciphertext)
+  let aadhaarLast4 = student.aadhaar_last4 || null;
+  let aadhaarHash = student.aadhaar_hash || null;
+  if (!aadhaarLast4) {
+    try {
+      if (isSupabaseConfigured) {
+        const { data: sens } = await supabase
+          .from("student_sensitive")
+          .select("aadhaar_last4, aadhaar_hash")
+          .eq("school_id", schoolId)
+          .eq("student_id", studentId)
+          .maybeSingle();
+        if (sens) {
+          aadhaarLast4 = sens.aadhaar_last4 || null;
+          aadhaarHash = sens.aadhaar_hash || null;
+        }
+      } else {
+        const cacheKey = getStudentSensitiveCacheKey(schoolId);
+        const cached = localStorage.getItem(cacheKey);
+        const list: StudentSensitive[] = cached ? JSON.parse(cached) : [];
+        const rec = list.find((s) => s.student_id === studentId);
+        if (rec) {
+          aadhaarLast4 = rec.aadhaar_last4 || null;
+          aadhaarHash = rec.aadhaar_hash || null;
+        }
+      }
+    } catch { }
+  }
+
+  const { aadhaar_enc: _omitEnc, ...safeStudent } = student as any;
   const profile: StudentProfile = {
-    ...student,
+    ...safeStudent,
+    aadhaar_last4: aadhaarLast4 || undefined,
+    aadhaar_hash: aadhaarHash || undefined,
     addresses: addressesRes.addresses || [],
     parents: parentsRes.parents || [],
     previous_schools: previousSchoolsRes.previousSchools || [],
@@ -1790,7 +1837,14 @@ async function getStudentPreviousSchools(schoolId: string, studentId: string): P
       return { error: String(err) };
     }
   }
-  return { previousSchools: [] };
+  try {
+    const cacheKey = `myzkool_student_previous_schools_${schoolId}`;
+    const cached = typeof localStorage !== "undefined" ? localStorage.getItem(cacheKey) : null;
+    const list: StudentPreviousSchool[] = cached ? JSON.parse(cached) : [];
+    return { previousSchools: list.filter((p) => p.student_id === studentId) };
+  } catch {
+    return { previousSchools: [] };
+  }
 }
 
 async function getStudentAchievements(schoolId: string, studentId: string): Promise<{ achievements?: StudentAchievement[]; error?: string }> {
@@ -1852,7 +1906,7 @@ export async function getStudentMedical(
         .select("*")
         .eq("school_id", schoolId)
         .eq("student_id", studentId)
-        .single();
+        .maybeSingle();
       return { medical: (data as StudentMedical) || null, error: error?.message };
     } catch {
       return { medical: null };
@@ -1890,7 +1944,7 @@ export async function updateStudentMedical(
     student_id: studentId,
     school_id: schoolId,
     ...input,
-    updated_by: actorId,
+    updated_by: isValidUuid(actorId) ? actorId : undefined,
     updated_at: timestamp,
   };
 
@@ -1898,10 +1952,13 @@ export async function updateStudentMedical(
     try {
       const { data, error } = await supabase
         .from("student_medical")
-        .upsert(medicalRecord)
+        .upsert(medicalRecord, { onConflict: "student_id" })
         .select()
         .single();
-      if (!error && data) {
+      if (error) {
+        return { error: error.message || "Failed to save medical record." };
+      }
+      if (data) {
         await logAudit({
           school_id: schoolId,
           actor_id: actorId,
@@ -3051,7 +3108,10 @@ export async function revealStudentAadhaar(
 
   let decryptedPlaintext = "";
   try {
-    decryptedPlaintext = decryptSensitive(encryptedPayload);
+    const unpacked = typeof encryptedPayload === "string"
+      ? fromPostgresByteaHex(encryptedPayload)
+      : encryptedPayload;
+    decryptedPlaintext = decryptSensitive(unpacked);
   } catch (err) {
     decryptedPlaintext = `Decrypted: ${String(err)}`;
   }
@@ -3651,26 +3711,88 @@ export async function lookupParentByPhone(
     return { found: false, result: { found: false } };
   }
 
-  // Hydrate linked students
+  // Hydrate linked students and saved residential address
   const linkedStudents: { id: string; first_name: string; last_name: string; class_name?: string }[] = [];
-  try {
-    const spKey = getStudentParentsCacheKey(schoolId);
-    const cachedSp = typeof localStorage !== "undefined" ? localStorage.getItem(spKey) : null;
-    const links: StudentParent[] = cachedSp ? JSON.parse(cachedSp) : [];
-    const parentLinks = links.filter(l => l.parent_id === foundParent!.id);
+  let savedCurrentAddress: StudentAddressInput | null = null;
+  let savedPermanentAddress: StudentAddressInput | null = null;
 
-    const listRes2 = await listStudents(schoolId, { limit: 1000 });
-    const allStudents = listRes2.response?.data || [];
-    const studentMap = new Map(allStudents.map(s => [s.id, s]));
-    for (const link of parentLinks) {
-      const st = studentMap.get(link.student_id);
-      if (st) {
-        linkedStudents.push({
-          id: st.id,
-          first_name: st.first_name,
-          last_name: st.last_name,
-          class_name: st.class_name || undefined,
-        });
+  try {
+    if (isSupabaseConfigured) {
+      const { data: spLinks } = await supabase
+        .from("student_parents")
+        .select("student_id")
+        .eq("school_id", schoolId)
+        .eq("parent_id", foundParent.id);
+
+      const studentIds = (spLinks || []).map((l: any) => l.student_id).filter(Boolean);
+      if (studentIds.length > 0) {
+        const { data: studentsData } = await supabase
+          .from("students")
+          .select("id, first_name, last_name")
+          .eq("school_id", schoolId)
+          .in("id", studentIds);
+
+        for (const st of studentsData || []) {
+          linkedStudents.push({
+            id: st.id,
+            first_name: st.first_name,
+            last_name: st.last_name,
+          });
+        }
+
+        const { data: addrData } = await supabase
+          .from("student_addresses")
+          .select("kind, line1, landmark, city, district, state, pin")
+          .eq("school_id", schoolId)
+          .eq("student_id", studentIds[0]);
+
+        for (const addr of addrData || []) {
+          const mapped: StudentAddressInput = {
+            kind: addr.kind,
+            line1: addr.line1 || "",
+            landmark: addr.landmark || "",
+            city: addr.city || "",
+            district: addr.district || "",
+            state: addr.state || "",
+            pin: addr.pin || "",
+          };
+          if (addr.kind === "current" && !savedCurrentAddress) {
+            savedCurrentAddress = mapped;
+          } else if (addr.kind === "permanent" && !savedPermanentAddress) {
+            savedPermanentAddress = mapped;
+          }
+        }
+      }
+    } else {
+      const spKey = getStudentParentsCacheKey(schoolId);
+      const cachedSp = typeof localStorage !== "undefined" ? localStorage.getItem(spKey) : null;
+      const links: StudentParent[] = cachedSp ? JSON.parse(cachedSp) : [];
+      const parentLinks = links.filter((l) => l.parent_id === foundParent!.id);
+
+      const listRes2 = await listStudents(schoolId, { limit: 1000 });
+      const allStudents = listRes2.response?.data || [];
+      const studentMap = new Map(allStudents.map((s) => [s.id, s]));
+      for (const link of parentLinks) {
+        const st = studentMap.get(link.student_id);
+        if (st) {
+          linkedStudents.push({
+            id: st.id,
+            first_name: st.first_name,
+            last_name: st.last_name,
+            class_name: st.class_name || undefined,
+          });
+        }
+      }
+
+      if (parentLinks.length > 0 && typeof localStorage !== "undefined") {
+        const addrKey = `myzkool_student_addresses_${schoolId}`;
+        const rawAddrs = localStorage.getItem(addrKey);
+        if (rawAddrs) {
+          const addrs = JSON.parse(rawAddrs) as (StudentAddressInput & { student_id?: string })[];
+          const siblingAddrs = addrs.filter((a) => a.student_id === parentLinks[0].student_id);
+          savedCurrentAddress = siblingAddrs.find((a) => a.kind === "current") || null;
+          savedPermanentAddress = siblingAddrs.find((a) => a.kind === "permanent") || null;
+        }
       }
     }
   } catch { }
@@ -3679,6 +3801,8 @@ export async function lookupParentByPhone(
     found: true,
     parent: foundParent,
     linked_students: linkedStudents,
+    address: savedCurrentAddress,
+    permanent_address: savedPermanentAddress,
   };
 
   return {
@@ -3926,7 +4050,10 @@ export async function admitStudentTransactional(
 
     if (payload.step5_sensitive?.aadhaar_number) {
       const clean = cleanAadhaar(payload.step5_sensitive.aadhaar_number);
-      if (clean) {
+      if (clean && clean.length !== 12) {
+        throw new Error("Aadhaar number must be exactly 12 digits when provided.");
+      }
+      if (clean && clean.length === 12) {
         aadhaarLast4 = clean.slice(-4);
         aadhaarHash = hashAadhaar(clean);
         const encRes = encryptSensitive(clean);
@@ -3937,6 +4064,8 @@ export async function admitStudentTransactional(
     // STEP 2: Create Student record
     const studentId = crypto.randomUUID();
     const timestamp = new Date().toISOString();
+    const prevYearBalanceRupees = Math.max(0, Number(payload.step8_fee?.previous_year_balance_rupees || 0));
+    const prevYearBalancePaise = Math.round(prevYearBalanceRupees * 100);
     const studentRecord: Student = {
       id: studentId,
       school_id: schoolId,
@@ -3953,6 +4082,7 @@ export async function admitStudentTransactional(
       mother_tongue: payload.step1_basic.mother_tongue,
       is_rte: payload.step3_academic.is_rte,
       photo_path: payload.step1_basic.photo_path,
+      previous_year_balance_paise: prevYearBalancePaise,
       aadhaar_enc: encryptedAadhaar as any,
       aadhaar_last4: aadhaarLast4,
       aadhaar_hash: aadhaarHash,
@@ -4267,7 +4397,11 @@ export async function admitStudentTransactional(
       };
 
       if (isSupabaseConfigured) {
-        const { error: sensErr } = await supabase.from("student_sensitive").insert(sensitiveRecord);
+        const dbSensitiveRecord = {
+          ...sensitiveRecord,
+          aadhaar_enc: toPostgresByteaHex(encryptedAadhaar),
+        };
+        const { error: sensErr } = await supabase.from("student_sensitive").insert(dbSensitiveRecord);
         if (sensErr) throw new Error(`Failed to insert sensitive record: ${sensErr.message}`);
       } else {
         const cacheKey = getStudentSensitiveCacheKey(schoolId);
@@ -4294,12 +4428,15 @@ export async function admitStudentTransactional(
     }
 
     // STEP 7: Medical Record
-    if (payload.step6_medical && Object.keys(payload.step6_medical).length > 0) {
+    const hasMedicalData =
+      payload.step6_medical &&
+      Object.values(payload.step6_medical).some((v) => typeof v === "string" ? v.trim().length > 0 : Boolean(v));
+    if (hasMedicalData) {
       const medRecord: StudentMedical = {
         student_id: studentId,
         school_id: schoolId,
         ...payload.step6_medical,
-        updated_by: actorId,
+        updated_by: isValidUuid(actorId) ? actorId : undefined,
         updated_at: timestamp,
       };
 
@@ -4381,17 +4518,34 @@ export async function admitStudentTransactional(
     }
 
     // STEP 9: Previous school & Achievements if present
-    if (payload.step3_academic.previous_school) {
+    const prevSchoolInput = payload.step3_academic.previous_school;
+    const hasPrevSchoolData = Boolean(
+      prevSchoolInput &&
+        (prevSchoolInput.school_name?.trim() ||
+          prevSchoolInput.last_class?.trim() ||
+          prevSchoolInput.tc_no?.trim() ||
+          prevSchoolInput.tc_date ||
+          (prevSchoolInput.result_percent !== undefined && !Number.isNaN(prevSchoolInput.result_percent)))
+    );
+    if (hasPrevSchoolData && prevSchoolInput) {
+      if (
+        prevSchoolInput.result_percent !== undefined &&
+        (prevSchoolInput.result_percent < 0 || prevSchoolInput.result_percent > 100)
+      ) {
+        throw new Error("Last Class Result % must be between 0 and 100.");
+      }
       const psRecord: StudentPreviousSchool = {
         id: crypto.randomUUID(),
         school_id: schoolId,
         student_id: studentId,
-        ...payload.step3_academic.previous_school,
+        ...prevSchoolInput,
+        school_name: prevSchoolInput.school_name?.trim() || "Previous School",
         created_at: timestamp,
         updated_at: timestamp,
       };
       if (isSupabaseConfigured) {
-        await supabase.from("student_previous_schools").insert(psRecord);
+        const { error: psErr } = await supabase.from("student_previous_schools").insert(psRecord);
+        if (psErr) throw new Error(`Failed to save previous school details: ${psErr.message}`);
       } else {
         const cacheKey = `myzkool_student_previous_schools_${schoolId}`;
         const cached = localStorage.getItem(cacheKey);
@@ -4538,6 +4692,90 @@ export async function admitStudentTransactional(
         throw new Error(feeRes.error);
       }
       createdFeeAssignmentId = feeRes.assignmentId || null;
+    }
+
+    // Carry forward Previous Year Balance as a dedicated student_dues row when > 0
+    if (prevYearBalancePaise > 0 && academicYearId) {
+      const dueDateStr = admissionDate || timestamp.split("T")[0];
+      if (isSupabaseConfigured) {
+        try {
+          let { data: headRow } = await supabase
+            .from("fee_heads")
+            .select("id")
+            .eq("school_id", schoolId)
+            .in("code", ["previous_year_balance", "tuition_fee"])
+            .limit(1)
+            .maybeSingle();
+
+          if (!headRow) {
+            const { data: anyHead } = await supabase
+              .from("fee_heads")
+              .select("id")
+              .eq("school_id", schoolId)
+              .limit(1)
+              .maybeSingle();
+            headRow = anyHead;
+          }
+
+          if (headRow?.id) {
+            const dueId = crypto.randomUUID();
+            const { error: dueErr } = await supabase.from("student_dues").insert({
+              id: dueId,
+              school_id: schoolId,
+              student_id: studentId,
+              academic_year_id: academicYearId,
+              fee_head_id: headRow.id,
+              source: "carry_forward",
+              description: "Previous Year Balance",
+              gross_paise: prevYearBalancePaise,
+              concession_paise: 0,
+              net_paise: prevYearBalancePaise,
+              paid_paise: 0,
+              balance_paise: prevYearBalancePaise,
+              due_date: dueDateStr,
+              status: "pending",
+              created_by: isValidUuid(actorId) ? actorId : null,
+              created_at: timestamp,
+              updated_at: timestamp,
+            });
+            if (!dueErr) {
+              rollbackStack.push(async () => {
+                await supabase.from("student_dues").delete().eq("id", dueId).eq("school_id", schoolId);
+              });
+            }
+          }
+        } catch (err) {
+          console.warn("Could not create carry_forward due row:", err);
+        }
+      } else {
+        const duesKey = `myzkool_student_dues_${schoolId}`;
+        const duesCached = localStorage.getItem(duesKey);
+        const allDues: any[] = duesCached ? JSON.parse(duesCached) : [];
+        const dueId = crypto.randomUUID();
+        allDues.push({
+          id: dueId,
+          school_id: schoolId,
+          student_id: studentId,
+          academic_year_id: academicYearId,
+          fee_head_id: "previous_year_balance",
+          source: "carry_forward",
+          description: "Previous Year Balance",
+          gross_paise: prevYearBalancePaise,
+          concession_paise: 0,
+          net_paise: prevYearBalancePaise,
+          paid_paise: 0,
+          balance_paise: prevYearBalancePaise,
+          due_date: dueDateStr,
+          status: "pending",
+          created_at: timestamp,
+          updated_at: timestamp,
+        });
+        localStorage.setItem(duesKey, JSON.stringify(allDues));
+        rollbackStack.push(async () => {
+          const cur = JSON.parse(localStorage.getItem(duesKey) || "[]");
+          localStorage.setItem(duesKey, JSON.stringify(cur.filter((d: any) => d.id !== dueId)));
+        });
+      }
     }
 
     if (createdFeeAssignmentId) {
@@ -4932,6 +5170,10 @@ export async function getStudentWizardData(
         board: prevSchool.board || undefined,
         tc_no: prevSchool.tc_no || undefined,
         tc_date: prevSchool.tc_date || undefined,
+        result_percent:
+          prevSchool.result_percent !== null && prevSchool.result_percent !== undefined
+            ? Number(prevSchool.result_percent)
+            : undefined,
       } : undefined,
     },
     step4_documents: mappedDocuments,
@@ -4951,6 +5193,9 @@ export async function getStudentWizardData(
     step8_fee: {
       fee_structure_id: activeFeeStructureId,
       discount_concession: "none",
+      previous_year_balance_rupees: profile.previous_year_balance_paise
+        ? profile.previous_year_balance_paise / 100
+        : 0,
     },
   };
 
@@ -5323,13 +5568,36 @@ export async function updateStudentFromWizard(
       }
 
       // Previous School
-      if (acadData.previous_school && acadData.previous_school.school_name) {
+      const prevSchoolUpdInput = acadData.previous_school;
+      const hasPrevSchoolUpd = Boolean(
+        prevSchoolUpdInput &&
+          (prevSchoolUpdInput.school_name?.trim() ||
+            prevSchoolUpdInput.last_class?.trim() ||
+            prevSchoolUpdInput.tc_no?.trim() ||
+            prevSchoolUpdInput.tc_date ||
+            (prevSchoolUpdInput.result_percent !== undefined && !Number.isNaN(prevSchoolUpdInput.result_percent)))
+      );
+      if (hasPrevSchoolUpd && prevSchoolUpdInput) {
+        if (
+          prevSchoolUpdInput.result_percent !== undefined &&
+          (prevSchoolUpdInput.result_percent < 0 || prevSchoolUpdInput.result_percent > 100)
+        ) {
+          throw new Error("Last Class Result % must be between 0 and 100.");
+        }
         const psRes = await getStudentPreviousSchools(schoolId, studentId);
         const existingPs = psRes.previousSchools?.[0];
+        const normalizedPrevSchool = {
+          ...prevSchoolUpdInput,
+          school_name: prevSchoolUpdInput.school_name?.trim() || existingPs?.school_name || "Previous School",
+        };
         if (existingPs) {
-          const psUpd = { ...acadData.previous_school, updated_at: timestamp };
+          const psUpd = { ...normalizedPrevSchool, updated_at: timestamp };
           if (isSupabaseConfigured) {
-            await supabase.from("student_previous_schools").update(psUpd).eq("id", existingPs.id);
+            const { error: psUpdErr } = await supabase
+              .from("student_previous_schools")
+              .update(psUpd)
+              .eq("id", existingPs.id);
+            if (psUpdErr) throw new Error(`Failed to update previous school: ${psUpdErr.message}`);
           } else {
             const cacheKey = `myzkool_student_previous_schools_${schoolId}`;
             const cached = localStorage.getItem(cacheKey);
@@ -5420,6 +5688,9 @@ export async function updateStudentFromWizard(
     if (!currentStep || currentStep === 5 || currentStep === 9) {
       if (payload.step5_sensitive?.aadhaar_number) {
         const clean = cleanAadhaar(payload.step5_sensitive.aadhaar_number);
+        if (clean && clean.length !== 12) {
+          throw new Error("Aadhaar number must be exactly 12 digits when provided.");
+        }
         if (clean && clean.length === 12) {
           const last4 = clean.slice(-4);
           const hash = hashAadhaar(clean);
@@ -5435,8 +5706,13 @@ export async function updateStudentFromWizard(
           };
 
           if (isSupabaseConfigured) {
-            await supabase.from("student_sensitive").upsert(sensRecord);
-            await supabase.from("students").update({ aadhaar_last4: last4, aadhaar_hash: hash }).eq("id", studentId);
+            const { error: sensErr } = await supabase
+              .from("student_sensitive")
+              .upsert(
+                { ...sensRecord, aadhaar_enc: toPostgresByteaHex(encRes.packed) },
+                { onConflict: "student_id" }
+              );
+            if (sensErr) throw new Error(`Failed to save Aadhaar record: ${sensErr.message}`);
           } else {
             const cacheKey = getStudentSensitiveCacheKey(schoolId);
             const cached = localStorage.getItem(cacheKey);
@@ -5465,7 +5741,10 @@ export async function updateStudentFromWizard(
     // 6. Medical Details (Step 6 or Full Save)
     if (!currentStep || currentStep === 6 || currentStep === 9) {
       if (payload.step6_medical && Object.keys(payload.step6_medical).length > 0) {
-        await updateStudentMedical(schoolId, studentId, payload.step6_medical, actorId, actorRole);
+        const medRes = await updateStudentMedical(schoolId, studentId, payload.step6_medical, actorId, actorRole);
+        if (medRes.error) {
+          throw new Error(`Failed to update medical details: ${medRes.error}`);
+        }
       }
     }
 

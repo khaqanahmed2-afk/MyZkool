@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { AdmissionWizardPayload } from "../../../../types/students";
 import { maskAadhaar } from "../../../../utils/aadhaarValidation";
+import { formatStudentFullName } from "../../../../utils/studentName";
 
 interface ReviewProps {
   payload: AdmissionWizardPayload;
@@ -188,7 +189,11 @@ export const StudentWizardReview: React.FC<ReviewProps> = ({
               <div>
                 <span className="text-slate-500 text-[11px]">Legal Full Name:</span>
                 <p className="font-bold text-slate-900 text-sm">
-                  {step1_basic.first_name} {step1_basic.middle_name ? `${step1_basic.middle_name} ` : ""}{step1_basic.last_name}
+                  {formatStudentFullName(
+                    step1_basic.first_name,
+                    step1_basic.middle_name,
+                    step1_basic.last_name
+                  )}
                 </p>
               </div>
 

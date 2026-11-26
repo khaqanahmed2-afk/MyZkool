@@ -158,6 +158,43 @@ export const StudentWizardStep8Fee: React.FC<Step8Props> = ({
             </div>
           </div>
         )}
+
+        {/* Previous Year Balance (₹) */}
+        <div className="pt-4 border-t border-slate-100">
+          <div className="max-w-sm">
+            <label htmlFor="previous-year-balance" className="block text-xs font-semibold text-slate-700 mb-1">
+              Previous Year Balance (₹)
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500 text-sm font-semibold">
+                ₹
+              </div>
+              <input
+                id="previous-year-balance"
+                type="number"
+                min="0"
+                step="1"
+                value={fee.previous_year_balance_rupees ?? 0}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === "") {
+                    onChange({ previous_year_balance_rupees: 0 });
+                    return;
+                  }
+                  const num = Number(raw);
+                  if (!Number.isNaN(num)) {
+                    onChange({ previous_year_balance_rupees: Math.max(0, num) });
+                  }
+                }}
+                placeholder="0"
+                className="w-full pl-8 pr-3 py-2 text-sm font-mono rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#2158E0]"
+              />
+            </div>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Outstanding fee balance carried forward from the previous academic year (defaults to ₹0).
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );

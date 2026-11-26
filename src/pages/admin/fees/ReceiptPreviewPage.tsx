@@ -107,7 +107,11 @@ export default function ReceiptPreviewPage() {
               address: authSchool?.address || "124 Knowledge Park, Education District",
               phone: authSchool?.contact_phone || "+91 95559 54854",
               email: authSchool?.official_email || "accounts@myzkool.in",
-              affiliation_no: authSchool?.affiliation_board ? `CBSE / ${authSchool.affiliation_board}` : "CBSE / AFF-2026-892",
+              affiliation_no: authSchool?.affiliation_number
+                ? `${(authSchool.affiliation_board || "").toUpperCase()} / ${authSchool.affiliation_number}`.replace(/^ \/ /, "")
+                : authSchool?.affiliation_board
+                ? `${authSchool.affiliation_board.toUpperCase()}`
+                : "CBSE / AFF-2026-892",
             },
           });
           if (settings.receipt_paper) {

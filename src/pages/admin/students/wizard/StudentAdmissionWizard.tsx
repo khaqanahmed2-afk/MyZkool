@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { handleFormArrowKeyDown } from "../../../../utils/formArrowNavigation";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Save, X, AlertCircle, FileText, CheckCircle2, Loader2, Check } from "lucide-react";
 import {
@@ -39,6 +40,7 @@ import { StudentAdmissionSuccess } from "./StudentAdmissionSuccess";
 const INITIAL_PAYLOAD: AdmissionWizardPayload = {
   step1_basic: {
     first_name: "",
+    middle_name: "",
     last_name: "",
     dob: "",
     gender: "male",
@@ -79,6 +81,7 @@ const INITIAL_PAYLOAD: AdmissionWizardPayload = {
 };
 
 export const StudentAdmissionWizard: React.FC = () => {
+  const stepContainerRef = useRef<HTMLDivElement | null>(null);
   const navigate = useNavigate();
   const { id: routeStudentId } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
@@ -807,7 +810,11 @@ export const StudentAdmissionWizard: React.FC = () => {
       {/* Main Grid Content */}
       <div className="max-w-6xl mx-auto w-full px-6 py-6 grid grid-cols-1 lg:grid-cols-3 gap-8 flex-1">
         {/* Step Forms (Left 2 Columns) */}
-        <div className="lg:col-span-2 space-y-6">
+        <div
+          ref={stepContainerRef}
+          onKeyDown={(e) => handleFormArrowKeyDown(e, stepContainerRef.current)}
+          className="lg:col-span-2 space-y-6 admission-arrow-nav"
+        >
           {currentStep === 1 && (
             <StudentWizardStep1Basic
               data={payload.step1_basic}

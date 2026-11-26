@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { Users, Phone, CheckCircle2, AlertCircle, Home, Link2, MapPin } from "lucide-react";
-import { AdmissionWizardPayload, ParentInput, StudentAddressInput } from "../../../../types/students";
+import { AdmissionWizardPayload, ParentInput, ParentLookupResult, StudentAddressInput } from "../../../../types/students";
 import { lookupParentByPhone } from "../../../../services/studentService";
 import { INDIAN_STATES_AND_UTS } from "../../../../constants/indianStates";
+import { capitalizePersonName, handleCapitalizedNameChange } from "../../../../utils/studentName";
 
 interface Step2Props {
   schoolId: string;
@@ -24,6 +25,8 @@ export const StudentWizardStep2Guardian: React.FC<Step2Props> = ({
     parentName?: string;
     childDetails?: string;
     linked: boolean;
+    dismissed?: boolean;
+    lookupResult?: ParentLookupResult;
   }>>({});
 
   const handlePhoneBlur = async (type: ParentType, phone: string) => {
@@ -41,12 +44,14 @@ export const StudentWizardStep2Guardian: React.FC<Step2Props> = ({
             parentName: res.parent?.full_name,
             childDetails: childInfo,
             linked: false,
+            dismissed: false,
+            lookupResult: res,
           },
         }));
       } else {
         setPhoneLookupState((prev) => ({
           ...prev,
-          [type]: { found: false, linked: false },
+          [type]: { found: false, linked: false, dismissed: false },
         }));
       }
     }
@@ -54,15 +59,61 @@ export const StudentWizardStep2Guardian: React.FC<Step2Props> = ({
 
   const handleLinkParent = (type: ParentType) => {
     const lookup = phoneLookupState[type];
-    if (lookup?.found && lookup.parentName) {
-      updateParent(type, {
-        full_name: lookup.parentName,
-      });
-      setPhoneLookupState((prev) => ({
-        ...prev,
-        [type]: { ...lookup, linked: true },
-      }));
+    const parent = lookup?.lookupResult?.parent;
+    if (!lookup?.found || !parent) return;
+
+    const currentParent = data[type] || {
+      full_name: "",
+      phone: "",
+      relation: type,
+      whatsapp_consent: true,
+    };
+
+    const nextParent = {
+      ...currentParent,
+      full_name: parent.full_name
+        ? capitalizePersonName(parent.full_name)
+        : currentParent.full_name,
+      phone: parent.phone
+        ? parent.phone.replace(/\D/g, "").slice(-10)
+        : currentParent.phone,
+      email: parent.email || currentParent.email || "",
+      occupation: parent.occupation || currentParent.occupation || "",
+      whatsapp_phone: parent.whatsapp_phone || currentParent.whatsapp_phone,
+    };
+
+    const nextChanges: Partial<AdmissionWizardPayload["step2_guardian"]> = {
+      [type]: nextParent,
+    };
+
+    // Auto-populate residential address from existing sibling record when available
+    const savedAddr = lookup.lookupResult?.address;
+    if (savedAddr) {
+      const curAddr = data.current_address || {
+        kind: "current",
+        line1: "",
+        city: "",
+        district: "",
+        state: "",
+        pin: "",
+      };
+      nextChanges.current_address = {
+        ...curAddr,
+        kind: "current",
+        line1: curAddr.line1 || savedAddr.line1 || "",
+        landmark: curAddr.landmark || savedAddr.landmark || "",
+        pin: curAddr.pin || savedAddr.pin || "",
+        city: curAddr.city || savedAddr.city || "",
+        district: curAddr.district || savedAddr.district || "",
+        state: curAddr.state || savedAddr.state || "",
+      };
     }
+
+    onChange(nextChanges);
+    setPhoneLookupState((prev) => ({
+      ...prev,
+      [type]: { ...lookup, linked: true, dismissed: false },
+    }));
   };
 
   const updateParent = (
@@ -150,7 +201,7 @@ export const StudentWizardStep2Guardian: React.FC<Step2Props> = ({
         </div>
 
         {/* Existing Parent Found Banner */}
-        {lookup?.found && !lookup.linked && (
+        {lookup?.found && !lookup.linked && !lookup.dismissed && (
           <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 text-blue-900">
               <Link2 className="w-4 h-4 text-blue-600 shrink-0" />
@@ -162,17 +213,29 @@ export const StudentWizardStep2Guardian: React.FC<Step2Props> = ({
               <button
                 type="button"
                 onClick={() => handleLinkParent(type)}
-                className="px-2.5 py-1 bg-[#2158E0] text-white rounded font-medium hover:bg-blue-700 text-xs shadow-2xs"
+                className="px-2.5 py-1 bg-[#2158E0] text-white rounded font-medium hover:bg-blue-700 text-xs shadow-2xs cursor-pointer"
               >
                 Link Parent
               </button>
               <button
                 type="button"
-                onClick={() => setPhoneLookupState((prev) => ({ ...prev, [type]: { ...lookup, linked: true } }))}
-                className="text-xs text-slate-500 hover:text-slate-700 font-medium"
+                onClick={() => setPhoneLookupState((prev) => ({ ...prev, [type]: { ...lookup, dismissed: true } }))}
+                className="text-xs text-slate-500 hover:text-slate-700 font-medium cursor-pointer"
               >
                 Different Person
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* Linked Parent Confirmation (editable without mutating saved profile) */}
+        {lookup?.found && lookup.linked && (
+          <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between text-xs text-emerald-900">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                Auto-filled from <strong>{lookup.parentName}</strong>. You can edit any field below without changing the saved parent profile.
+              </span>
             </div>
           </div>
         )}
@@ -186,7 +249,9 @@ export const StudentWizardStep2Guardian: React.FC<Step2Props> = ({
             id={`guardian-${type}-fullname`}
             type="text"
             value={pData.full_name || ""}
-            onChange={(e) => updateParent(type, { full_name: e.target.value })}
+            onChange={(e) =>
+              handleCapitalizedNameChange(e, (full_name) => updateParent(type, { full_name }))
+            }
             placeholder={`Enter ${title.toLowerCase()}'s full name`}
             className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#2158E0]"
           />
@@ -278,9 +343,16 @@ export const StudentWizardStep2Guardian: React.FC<Step2Props> = ({
 
       {/* Address Section */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4 shadow-sm">
-        <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
-          <Home className="w-4 h-4 text-[#2158E0]" />
-          <h3 className="font-semibold text-slate-900 text-sm">Current Residential Address</h3>
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+          <div className="flex items-center gap-2">
+            <Home className="w-4 h-4 text-[#2158E0]" />
+            <h3 className="font-semibold text-slate-900 text-sm">Current Residential Address</h3>
+          </div>
+          {(data.father?.full_name || data.father?.phone) && (data.current_address?.line1 || data.current_address?.pin) && (
+            <span className="text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-100 px-2 py-0.5 rounded-full">
+              Shared residential address (Father, Mother &amp; Guardian)
+            </span>
+          )}
         </div>
 
         {errors.address && (

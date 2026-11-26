@@ -65,8 +65,13 @@ export const StudentLedgerSummarySection: React.FC<Props> = ({ ledgerDetails }) 
           {formatPaise(netAssessed)}
         </div>
 
-        <div className="mt-1.5 pt-1.5 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-slate-500">
+        <div className="mt-1.5 pt-1.5 border-t border-slate-200/60 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-500">
           <span>Gross: {formatPaise(grossAssessed)}</span>
+          {(metrics.opening_balance_paise || 0) > 0 && (
+            <span className="text-amber-700 font-semibold">
+              Prev. Balance: {formatPaise(metrics.opening_balance_paise || 0)}
+            </span>
+          )}
           {waiversConcessions > 0 && (
             <span className="text-teal-700 font-medium">
               Waivers: -{formatPaise(waiversConcessions)}

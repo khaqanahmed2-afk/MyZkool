@@ -224,6 +224,7 @@ export async function getAcademicYearsForSchool(
           start_date: String(item.start_date),
           end_date: String(item.end_date),
           is_current: Boolean(item.is_current),
+          academic_year_format: (item.academic_year_format as AcademicYear["academic_year_format"]) || "apr_mar",
           created_at: item.created_at,
           updated_at: item.updated_at,
         }));
@@ -352,6 +353,7 @@ export async function saveAcademicSetup({
         start_date: input.start_date,
         end_date: input.end_date,
         is_current: Boolean(input.is_current),
+        academic_year_format: input.academic_year_format || "apr_mar",
         updated_at: timestamp,
       };
 
@@ -443,6 +445,7 @@ export async function saveAcademicSetup({
         start_date: input.start_date,
         end_date: input.end_date,
         is_current: Boolean(input.is_current),
+        academic_year_format: input.academic_year_format || "apr_mar",
         created_at: savedAY?.created_at || timestamp,
         updated_at: timestamp,
       };

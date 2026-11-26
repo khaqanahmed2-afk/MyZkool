@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { ShieldCheck, Lock, AlertCircle, CheckCircle2 } from "lucide-react";
 import { formatAadhaarInput, validateAadhaar, maskAadhaar, cleanAadhaar } from "../../../../utils/aadhaarValidation";
 
@@ -17,6 +17,10 @@ export const StudentWizardStep5Sensitive: React.FC<Step5Props> = ({
     aadhaarNumber ? formatAadhaarInput(aadhaarNumber) : ""
   );
   const [touched, setTouched] = useState(false);
+
+  useEffect(() => {
+    setDisplayValue(aadhaarNumber ? formatAadhaarInput(aadhaarNumber) : "");
+  }, [aadhaarNumber]);
 
   const clean = cleanAadhaar(displayValue);
   const validation = clean.length > 0 ? validateAadhaar(clean) : { valid: true };

@@ -2,6 +2,7 @@ import React from "react";
 import { User, CheckCircle2, ShieldCheck, Bus, CreditCard, FileText, Hash } from "lucide-react";
 import { AdmissionWizardPayload } from "../../../../types/students";
 import { maskAadhaar } from "../../../../utils/aadhaarValidation";
+import { formatStudentFullName } from "../../../../utils/studentName";
 
 interface StudentWizardLiveSummaryProps {
   currentStep: number;
@@ -31,7 +32,12 @@ export const StudentWizardLiveSummary: React.FC<StudentWizardLiveSummaryProps> =
   feeStructureNamePreview,
 }) => {
   const { step1_basic, step2_guardian, step3_academic, step5_sensitive, step7_transport, step8_fee } = payload;
-  const fullName = `${step1_basic.first_name || ""} ${step1_basic.last_name || ""}`.trim() || "New Student";
+  const fullName = formatStudentFullName(
+    step1_basic.first_name,
+    step1_basic.middle_name,
+    step1_basic.last_name,
+    "New Student"
+  );
 
   const primaryParent = step2_guardian.father?.is_primary_contact
     ? step2_guardian.father

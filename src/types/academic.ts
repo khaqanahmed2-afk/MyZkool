@@ -2,6 +2,8 @@
  * Domain types for Academic Calendar and Academic Years setup
  */
 
+export type AcademicYearFormat = "apr_mar" | "jan_dec" | "custom";
+
 export interface AcademicYear {
   id: string;
   school_id: string;
@@ -11,6 +13,7 @@ export interface AcademicYear {
   start_date: string; // YYYY-MM-DD
   end_date: string; // YYYY-MM-DD
   is_current: boolean;
+  academic_year_format?: AcademicYearFormat;
   created_at?: string;
   updated_at?: string;
 }
@@ -22,6 +25,7 @@ export interface AcademicYearInput {
   start_date: string; // YYYY-MM-DD
   end_date: string; // YYYY-MM-DD
   is_current: boolean;
+  academic_year_format?: AcademicYearFormat;
 }
 
 export interface AcademicYearValidationErrors {

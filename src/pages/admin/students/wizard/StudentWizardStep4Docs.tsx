@@ -15,7 +15,7 @@ const DEFAULT_DOC_TYPES = [
   { key: "address_proof", label: "Address Proof", required: true },
   { key: "previous_tc", label: "Previous Transfer Certificate", required: false },
   { key: "report_card", label: "Previous Report Card / Marksheet", required: false },
-  { key: "aadhaar_copy", label: "Aadhaar Copy (Optional)", required: false },
+  { key: "aadhaar_copy", label: "Aadhaar Copy", required: false },
   { key: "category_certificate", label: "Category Certificate", requiredFor: ["sc", "st", "obc", "ews"] },
   { key: "income_certificate", label: "Income Certificate", requiredForRte: true },
   { key: "immunisation_record", label: "Immunisation / Medical Record", required: false },
@@ -147,15 +147,6 @@ export const StudentWizardStep4Docs: React.FC<Step4Props> = ({
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold text-slate-900">{dt.label}</span>
-                      {dt.required ? (
-                        <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                          Mandatory
-                        </span>
-                      ) : (
-                        <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-100 text-slate-600">
-                          Optional
-                        </span>
-                      )}
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5 font-medium">
                       {isUploaded

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { User, Upload, AlertCircle, X, CheckCircle2, Hash } from "lucide-react";
 import { AdmissionWizardPayload, StudentGender, StudentCategory } from "../../../../types/students";
+import { handleCapitalizedNameChange } from "../../../../utils/studentName";
 
 interface Step1Props {
   data: AdmissionWizardPayload["step1_basic"];
@@ -10,6 +11,30 @@ interface Step1Props {
 }
 
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
+
+const MOTHER_TONGUES = [
+  "Hindi",
+  "English",
+  "Urdu",
+  "Bengali",
+  "Marathi",
+  "Telugu",
+  "Tamil",
+  "Gujarati",
+  "Kannada",
+  "Malayalam",
+  "Odia",
+  "Punjabi",
+  "Assamese",
+  "Maithili",
+  "Sanskrit",
+  "Kashmiri",
+  "Konkani",
+  "Manipuri",
+  "Nepali",
+  "Sindhi",
+  "Other",
+];
 const CATEGORIES: { value: StudentCategory; label: string }[] = [
   { value: "general", label: "General" },
   { value: "obc", label: "OBC" },
@@ -171,7 +196,7 @@ export const StudentWizardStep1Basic: React.FC<Step1Props> = ({ data, isEditMode
             id="student-first-name"
             type="text"
             value={data.first_name || ""}
-            onChange={(e) => onChange({ first_name: e.target.value })}
+            onChange={(e) => handleCapitalizedNameChange(e, (first_name) => onChange({ first_name }))}
             placeholder="e.g. Aarav"
             className={`w-full px-3 py-2 text-sm rounded-lg border bg-white focus:outline-none focus:ring-2 focus:ring-[#2158E0] ${
               errors.first_name ? "border-red-400 focus:ring-red-300" : "border-slate-300"
@@ -192,7 +217,7 @@ export const StudentWizardStep1Basic: React.FC<Step1Props> = ({ data, isEditMode
             id="student-middle-name"
             type="text"
             value={data.middle_name || ""}
-            onChange={(e) => onChange({ middle_name: e.target.value })}
+            onChange={(e) => handleCapitalizedNameChange(e, (middle_name) => onChange({ middle_name }))}
             placeholder="e.g. Kumar"
             className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#2158E0]"
           />
@@ -206,7 +231,7 @@ export const StudentWizardStep1Basic: React.FC<Step1Props> = ({ data, isEditMode
             id="student-last-name"
             type="text"
             value={data.last_name || ""}
-            onChange={(e) => onChange({ last_name: e.target.value })}
+            onChange={(e) => handleCapitalizedNameChange(e, (last_name) => onChange({ last_name }))}
             placeholder="e.g. Verma"
             className={`w-full px-3 py-2 text-sm rounded-lg border bg-white focus:outline-none focus:ring-2 focus:ring-[#2158E0] ${
               errors.last_name ? "border-red-400 focus:ring-red-300" : "border-slate-300"
@@ -279,8 +304,8 @@ export const StudentWizardStep1Basic: React.FC<Step1Props> = ({ data, isEditMode
         </div>
       </div>
 
-      {/* Category, Religion, Nationality */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* Category, Religion, Nationality, Mother Tongue */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <div>
           <label htmlFor="student-category" className="block text-xs font-semibold text-slate-700 mb-1">
             Category
@@ -325,6 +350,28 @@ export const StudentWizardStep1Basic: React.FC<Step1Props> = ({ data, isEditMode
             onChange={(e) => onChange({ nationality: e.target.value })}
             className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#2158E0]"
           />
+        </div>
+
+        <div>
+          <label htmlFor="student-mother-tongue" className="block text-xs font-semibold text-slate-700 mb-1">
+            Mother Tongue
+          </label>
+          <select
+            id="student-mother-tongue"
+            value={data.mother_tongue || ""}
+            onChange={(e) => onChange({ mother_tongue: e.target.value || undefined })}
+            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#2158E0]"
+          >
+            <option value="">Select Mother Tongue</option>
+            {MOTHER_TONGUES.map((lang) => (
+              <option key={lang} value={lang}>
+                {lang}
+              </option>
+            ))}
+            {data.mother_tongue && !MOTHER_TONGUES.includes(data.mother_tongue) && (
+              <option value={data.mother_tongue}>{data.mother_tongue}</option>
+            )}
+          </select>
         </div>
       </div>
 

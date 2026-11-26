@@ -1263,15 +1263,23 @@ export async function getStudentLedgerDetails(
   }
 
   // Calculate authoritative ledger summary metrics directly reconciled with assessed obligations
-  const totalCharges = dues
-    .filter((d) => d.status !== "cancelled")
-    .reduce((s, d) => s + (d.gross_paise || (d.net_paise + (d.concession_paise || 0)) || 0), 0);
-  const totalConcessions = dues
-    .filter((d) => d.status !== "cancelled")
+  const activeDues = dues.filter((d) => d.status !== "cancelled");
+  const carryForwardDues = activeDues.filter((d) => d.source === "carry_forward");
+  const hasCarryForwardDue = carryForwardDues.length > 0;
+  const studentPrevBalancePaise = Math.max(0, Number((effectiveStudent as any).previous_year_balance_paise || 0));
+
+  // Avoid double-counting: if carry_forward due row exists in `dues`, its amount is already in `totalCharges` / `closingBalance`.
+  const openingBalancePaise = hasCarryForwardDue
+    ? carryForwardDues.reduce((s, d) => s + (d.net_paise ?? d.gross_paise ?? 0), 0)
+    : studentPrevBalancePaise;
+  const unbookedPrevBalancePaise = hasCarryForwardDue ? 0 : studentPrevBalancePaise;
+
+  const totalCharges = activeDues
+    .reduce((s, d) => s + (d.gross_paise || (d.net_paise + (d.concession_paise || 0)) || 0), 0) + unbookedPrevBalancePaise;
+  const totalConcessions = activeDues
     .reduce((s, d) => s + (d.concession_paise || 0), 0);
   const netAssessed = Math.max(0, totalCharges - totalConcessions);
-  const totalPayments = dues
-    .filter((d) => d.status !== "cancelled")
+  const totalPayments = activeDues
     .reduce((s, d) => s + (d.paid_paise || 0), 0);
   const closingBalance = Math.max(0, netAssessed - totalPayments);
 
@@ -1479,7 +1487,7 @@ export async function getStudentLedgerDetails(
   return {
     student: effectiveStudent,
     metrics: {
-      opening_balance_paise: 0,
+      opening_balance_paise: openingBalancePaise,
       total_charges_paise: totalCharges, // Gross assessed charges before concessions
       total_concessions_paise: totalConcessions, // Approved concessions / waivers
       net_assessed_paise: netAssessed, // Net applicable obligations
