@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { Menu, Search } from "lucide-react";
 import type { School } from "../../types/school";
 import { useAuth } from "../../hooks/useAuth";
@@ -16,7 +16,6 @@ interface AdminHeaderProps {
 
 export function AdminHeader({ onMenuClick }: AdminHeaderProps) {
   const { profile, signOut, currentAcademicYear } = useAuth();
-  const location = useLocation();
   const navigate = useNavigate();
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
 
@@ -31,12 +30,6 @@ export function AdminHeader({ onMenuClick }: AdminHeaderProps) {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
-
-  // Generate breadcrumb from path
-  const pathParts = location.pathname.split("/").filter(Boolean);
-  const currentModule = pathParts.length > 1 ? pathParts[1] : "Dashboard";
-  const formattedModule =
-    currentModule.charAt(0).toUpperCase() + currentModule.slice(1);
 
   const activeYearLabel = currentAcademicYear?.label || "2026 – 2027";
 
@@ -71,15 +64,6 @@ export function AdminHeader({ onMenuClick }: AdminHeaderProps) {
           {/* Mobile School Switcher */}
           <div className="md:hidden">
             <SchoolSelector variant="header" />
-          </div>
-
-          {/* Breadcrumb: Admin > Dashboard */}
-          <div className="hidden md:flex items-center gap-2 text-sm font-medium">
-            <span className="text-[#5B6478]">Admin</span>
-            <span className="text-[#B1B8C8] font-bold">&gt;</span>
-            <span className="text-[#141A2E] font-bold">
-              {location.pathname === "/admin" ? "Dashboard" : formattedModule}
-            </span>
           </div>
         </div>
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import type { School } from "../../types/school";
@@ -48,40 +48,52 @@ export default function DashboardHome() {
   }, [loadData]);
 
   // Fallback default KPIs if data is not yet loaded
-  const kpis = dashboardData?.kpis || {
-    totalStudents: 0,
-    studentsGrowthPct: 3.2,
-    totalStaff: 0,
-    staffGrowthPct: 2.4,
-    attendancePresent: 0,
-    attendanceAbsent: 0,
-    attendanceTotal: 0,
-    attendanceRatePct: null,
-    attendanceRecorded: false,
-    pendingFeesPaise: 0,
-    pendingFeesGrowthPct: -6.8,
-    collectedFeesPaise: 0,
-    totalFeesPaise: 0,
-    feeCollectionRatePct: 0,
-  };
+  const kpis = useMemo(
+    () =>
+      dashboardData?.kpis || {
+        totalStudents: 0,
+        studentsGrowthPct: 3.2,
+        totalStaff: 0,
+        staffGrowthPct: 2.4,
+        attendancePresent: 0,
+        attendanceAbsent: 0,
+        attendanceTotal: 0,
+        attendanceRatePct: null,
+        attendanceRecorded: false,
+        pendingFeesPaise: 0,
+        pendingFeesGrowthPct: -6.8,
+        collectedFeesPaise: 0,
+        totalFeesPaise: 0,
+        feeCollectionRatePct: 0,
+      },
+    [dashboardData?.kpis]
+  );
 
-  const classStrength = dashboardData?.classStrength || [];
-  const feeMetrics = dashboardData?.feeMetrics || {
-    totalCollectedPaise: 0,
-    thisMonthCollectedPaise: 0,
-    lastMonthCollectedPaise: 0,
-    todayCollectedPaise: 0,
-    totalOutstandingPaise: 0,
-    totalOverduePaise: 0,
-    pendingCurrentPaise: 0,
-    totalGrossBilledPaise: 0,
-    totalConcessionsPaise: 0,
-    totalNetBilledPaise: 0,
-    totalStudentsCount: 0,
-    collectionRatePct: 0,
-    monthChangePct: null,
-    monthlyTrend: [],
-  };
+  const classStrength = useMemo(
+    () => dashboardData?.classStrength || [],
+    [dashboardData?.classStrength]
+  );
+
+  const feeMetrics = useMemo(
+    () =>
+      dashboardData?.feeMetrics || {
+        totalCollectedPaise: 0,
+        thisMonthCollectedPaise: 0,
+        lastMonthCollectedPaise: 0,
+        todayCollectedPaise: 0,
+        totalOutstandingPaise: 0,
+        totalOverduePaise: 0,
+        pendingCurrentPaise: 0,
+        totalGrossBilledPaise: 0,
+        totalConcessionsPaise: 0,
+        totalNetBilledPaise: 0,
+        totalStudentsCount: 0,
+        collectionRatePct: 0,
+        monthChangePct: null,
+        monthlyTrend: [],
+      },
+    [dashboardData?.feeMetrics]
+  );
 
   return (
     <div className="max-w-[1520px] mx-auto space-y-4 sm:space-y-6 pb-12 w-full">

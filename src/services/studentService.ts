@@ -2058,14 +2058,22 @@ export async function getStudentSiblings(schoolId: string, studentId: string): P
         .eq("student_id", studentId);
       if (error) return { error: error.message };
       const rawSiblings = (data as StudentSibling[]) || [];
-      if (rawSiblings.length > 0) {
-        const sibIds = rawSiblings.map(s => s.sibling_id);
+      // Deduplicate by sibling_id (v_student_siblings can return multiple rows when sharing >1 parent/enrollment)
+      const uniqueMap = new Map<string, StudentSibling>();
+      for (const sib of rawSiblings) {
+        if (sib.sibling_id && sib.sibling_id !== studentId && !uniqueMap.has(sib.sibling_id)) {
+          uniqueMap.set(sib.sibling_id, sib);
+        }
+      }
+      const dedupedSiblings = Array.from(uniqueMap.values());
+      if (dedupedSiblings.length > 0) {
+        const sibIds = dedupedSiblings.map(s => s.sibling_id);
         const { data: studentsData } = await supabase
           .from("students")
           .select("id, photo_path")
           .in("id", sibIds);
         const photoMap = new Map((studentsData || []).map((s: any) => [s.id, s.photo_path]));
-        const enriched = rawSiblings.map(s => ({
+        const enriched = dedupedSiblings.map(s => ({
           ...s,
           sibling_photo_path: photoMap.get(s.sibling_id) || null
         }));

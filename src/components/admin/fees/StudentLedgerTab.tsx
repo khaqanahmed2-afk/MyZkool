@@ -6,6 +6,7 @@ import { StudentFeeLedgerView } from "./studentLedger/StudentFeeLedgerView";
 interface Props {
   studentId: string;
   studentName?: string;
+  onExportData?: () => void;
 }
 
 /**
@@ -18,7 +19,7 @@ interface Props {
  * with reconciled metrics, 7 dedicated tabs, primary action controls,
  * and seamless Supabase integration.
  */
-export default function StudentLedgerTab({ studentId }: Props) {
+export default function StudentLedgerTab({ studentId, onExportData }: Props) {
   const { schoolId, school } = useAuth();
   const navigate = useNavigate();
 
@@ -41,6 +42,7 @@ export default function StudentLedgerTab({ studentId }: Props) {
         onCollectPayment={(stdId) => {
           navigate(`/admin/fees/collect?student=${stdId}`);
         }}
+        onExportData={onExportData}
         mode="embedded"
         showHeader={false}
       />

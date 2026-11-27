@@ -16,7 +16,10 @@ interface DashboardKpiCardsProps {
   loading?: boolean;
 }
 
-export function DashboardKpiCards({ kpis, loading = false }: DashboardKpiCardsProps) {
+export const DashboardKpiCards = React.memo(function DashboardKpiCards({
+  kpis,
+  loading = false,
+}: DashboardKpiCardsProps) {
   if (loading) {
     return (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -134,10 +137,10 @@ export function DashboardKpiCards({ kpis, loading = false }: DashboardKpiCardsPr
 
             <div className="mt-4">
               <div className="flex items-baseline justify-between">
-                <p className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#141A2E] font-heading">
+                <p className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#141A2E] font-heading tabular-nums">
                   {card.value}
                 </p>
-                <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#2158E0] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-colors" />
+                <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-[#2158E0] transition-colors" />
               </div>
 
               <div className="mt-1 flex items-center justify-between">
@@ -154,5 +157,5 @@ export function DashboardKpiCards({ kpis, loading = false }: DashboardKpiCardsPr
       })}
     </div>
   );
-}
+});
 

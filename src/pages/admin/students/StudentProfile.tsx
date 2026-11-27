@@ -38,6 +38,7 @@ import {
   GraduationCap,
   Home,
   MapPin,
+  ChevronDown,
 } from "lucide-react";
 import { useAuth } from "../../../context/AuthContext";
 import type {
@@ -90,7 +91,7 @@ import type { EnrichedStudentTransport, TransportAssignment } from "../../../typ
 
 import { PrintAdmissionForm } from "./wizard/PrintAdmissionForm";
 
-type ProfileTab = "overview" | "personal" | "family" | "academics" | "fees" | "transport" | "documents" | "medical" | "timeline";
+type ProfileTab = "details" | "fees";
 
 export default function StudentProfileView() {
   const { id } = useParams<{ id: string }>();
@@ -107,10 +108,24 @@ export default function StudentProfileView() {
   const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<ProfileTab>("overview");
+  const [activeTab, setActiveTab] = useState<ProfileTab>(() =>
+    searchParams.get("tab") === "fees" ? "fees" : "details"
+  );
   const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isPrintAdmissionOpen, setIsPrintAdmissionOpen] = useState(false);
+  const [isHeaderMoreOpen, setIsHeaderMoreOpen] = useState(false);
+  const headerMoreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (headerMoreRef.current && !headerMoreRef.current.contains(e.target as Node)) {
+        setIsHeaderMoreOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
 
   // Inline editing state for Personal tab
   const [isEditingPersonal, setIsEditingPersonal] = useState(false);
@@ -261,12 +276,21 @@ export default function StudentProfileView() {
 
   const handleTabChange = useCallback((tab: ProfileTab) => {
     setActiveTab(tab);
-    if (tab === "medical") {
-      loadMedical();
-    } else if (tab === "transport") {
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === "details" && id && schoolId) {
+      if (canReadMedical) loadMedical();
       loadTransport();
     }
-  }, [loadMedical, loadTransport]);
+  }, [activeTab, id, schoolId, canReadMedical, loadMedical, loadTransport]);
+
+  const scrollToSection = (sectionId: string) => {
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   const handleExecuteReAdmission = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -823,69 +847,102 @@ export default function StudentProfileView() {
             </div>
           </div>
 
-          {/* Quick actions */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {profile.status !== "enrolled" && (
-              <button
-                type="button"
-                onClick={() => setIsReAdmitModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer shadow-xs"
-              >
-                <UserCheck className="w-3.5 h-3.5" /> Re-admit student
-              </button>
-            )}
+          {/* Primary Actions + More Actions Dropdown */}
+          <div className="flex items-center gap-1.5 flex-wrap self-start md:self-auto">
             <button
               type="button"
               onClick={() => navigate(`/admin/students/${profile.id}/edit?step=1`)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E6EAF3] text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
             >
               <Edit2 className="w-3.5 h-3.5" /> Edit
             </button>
+
             <button
               type="button"
               onClick={() => navigate(`/admin/fees/collect?student=${profile.id}`)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2158E0] text-white text-xs font-semibold hover:bg-[#1A46B8] transition-colors cursor-pointer"
             >
-              <CreditCard className="w-3.5 h-3.5" /> Collect fee
+              <CreditCard className="w-3.5 h-3.5" /> Collect Fee
             </button>
 
             <button
               type="button"
               onClick={() => setIsStatusModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
             >
-              <FileText className="w-3.5 h-3.5 text-amber-700" /> Status / TC
+              <FileText className="w-3.5 h-3.5 text-amber-600" /> Status / TC
             </button>
+
             <button
               type="button"
               onClick={() => setIsPrintAdmissionOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E6EAF3] text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5 text-blue-600" /> Print Admission Form
             </button>
+
             <button
               type="button"
               onClick={() => navigate(`/admin/students/id-cards?studentId=${profile.id}`)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E6EAF3] text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5" /> Print ID
+              <Printer className="w-3.5 h-3.5 text-slate-500" /> Print ID
             </button>
-            <button
-              type="button"
-              onClick={handleExportData}
-              disabled={isExportingData}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E6EAF3] text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Download className="w-3.5 h-3.5" /> {isExportingData ? "Exporting..." : "Export Data"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsDeleteModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100 transition-colors cursor-pointer"
-              title="Delete student and all associated data"
-            >
-              <Trash2 className="w-3.5 h-3.5 text-red-600" /> Delete
-            </button>
+
+            <div className="relative" ref={headerMoreRef}>
+              <button
+                type="button"
+                onClick={() => setIsHeaderMoreOpen((prev) => !prev)}
+                aria-expanded={isHeaderMoreOpen}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <span>More Actions</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+
+              {isHeaderMoreOpen && (
+                <div className="absolute right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1 text-xs divide-y divide-slate-100">
+                  <div className="py-1">
+                    {profile.status !== "enrolled" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsReAdmitModalOpen(true);
+                          setIsHeaderMoreOpen(false);
+                        }}
+                        className="w-full text-left px-3 py-2 flex items-center gap-2 text-emerald-700 font-semibold hover:bg-slate-50 cursor-pointer"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" /> Re-admit student
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleExportData();
+                        setIsHeaderMoreOpen(false);
+                      }}
+                      disabled={isExportingData}
+                      className="w-full text-left px-3 py-2 flex items-center gap-2 text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5 text-slate-500" /> {isExportingData ? "Exporting..." : "Export Data"}
+                    </button>
+                  </div>
+
+                  <div className="py-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDeleteModalOpen(true);
+                        setIsHeaderMoreOpen(false);
+                      }}
+                      className="w-full text-left px-3 py-2 flex items-center gap-2 text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete Student
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -1069,44 +1126,62 @@ export default function StudentProfileView() {
         </div>
       )}
 
-      {/* Tabs Navigation (Spec A4.3) */}
-      <div className="flex items-center gap-1 border-b border-[#E6EAF3] overflow-x-auto scrollbar-none">
+      {/* Main Navigation: Exactly Two Tabs (Student Details | Fees) */}
+      <div className="flex items-center gap-1 border-b border-[#E6EAF3]">
         {[
-          { id: "overview", label: "Overview", icon: Activity, visible: true },
-          { id: "personal", label: "Personal", icon: Edit2, visible: true },
-          { id: "family", label: "Family", icon: Shield, visible: true },
-          { id: "academics", label: "Academics", icon: Calendar, visible: true },
-          { id: "documents", label: `Documents (${docsList.length})`, icon: FileText, visible: true },
-          { id: "medical", label: "Medical", icon: Stethoscope, visible: canReadMedical },
-          { id: "timeline", label: "Timeline", icon: History, visible: true },
-          { id: "fees", label: "Fees", icon: CreditCard, visible: true },
-          { id: "transport", label: "Transport", icon: Bus, visible: true },
-        ]
-          .filter(t => t.visible)
-          .map(tab => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleTabChange(tab.id as ProfileTab)}
-                className={`flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors shrink-0 cursor-pointer ${
-                  isActive
-                    ? "border-[#2158E0] text-[#2158E0]"
-                    : "border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300"
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+          { id: "details", label: "Student Details", icon: Users },
+          { id: "fees", label: "Fees", icon: CreditCard },
+        ].map(tab => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleTabChange(tab.id as ProfileTab)}
+              className={`flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors shrink-0 cursor-pointer ${
+                isActive
+                  ? "border-[#2158E0] text-[#2158E0]"
+                  : "border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* TAB CONTENT */}
-      {/* 1. OVERVIEW TAB */}
-      {activeTab === "overview" && (
+      {/* TAB 1: CONSOLIDATED STUDENT DETAILS */}
+      {activeTab === "details" && (
+        <div className="space-y-6">
+          {/* Quick Section Jump Bar */}
+          <div className="flex items-center gap-1.5 flex-wrap bg-white border border-[#E6EAF3] rounded-xl p-2">
+            {[
+              { id: "section-overview", label: "Overview", visible: true },
+              { id: "section-personal", label: "Personal Information", visible: true },
+              { id: "section-family", label: "Family & Guardians", visible: true },
+              { id: "section-academics", label: "Academics", visible: true },
+              { id: "section-documents", label: `Documents (${docsList.length})`, visible: true },
+              { id: "section-medical", label: "Medical", visible: canReadMedical },
+              { id: "section-timeline", label: "Timeline", visible: true },
+              { id: "section-transport", label: "Transport", visible: true },
+            ]
+              .filter(s => s.visible)
+              .map(sec => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => scrollToSection(sec.id)}
+                  className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 hover:text-[#2158E0] hover:bg-blue-50/60 transition-colors cursor-pointer"
+                >
+                  {sec.label}
+                </button>
+              ))}
+          </div>
+
+          {/* 1. OVERVIEW SECTION */}
+          <section id="section-overview" className="scroll-mt-20">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {/* Main Column: Key Facts & Recent Activity */}
           <div className="md:col-span-2 space-y-5">
@@ -1166,7 +1241,7 @@ export default function StudentProfileView() {
                 {activityTimeline.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => handleTabChange("timeline")}
+                    onClick={() => scrollToSection("section-timeline")}
                     className="text-xs font-semibold text-[#2158E0] hover:underline cursor-pointer"
                   >
                     View All ({activityTimeline.length}) →
@@ -1457,10 +1532,10 @@ export default function StudentProfileView() {
             </div>
           </div>
         </div>
-      )}
+          </section>
 
-      {/* 2. PERSONAL TAB (With inline editing and Audited Aadhaar reveal) */}
-      {activeTab === "personal" && (
+      {/* 2. PERSONAL SECTION (With inline editing and Audited Aadhaar reveal) */}
+      <section id="section-personal" className="scroll-mt-20">
         <div className="bg-white border border-[#E6EAF3] rounded-xl p-6 shadow-2xs space-y-6">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-bold text-slate-900 font-display">Personal details & identity</h3>
@@ -1641,10 +1716,10 @@ export default function StudentProfileView() {
             )}
           </form>
         </div>
-      )}
+      </section>
 
-      {/* 3. FAMILY TAB */}
-      {activeTab === "family" && (
+      {/* 3. FAMILY SECTION */}
+      <section id="section-family" className="scroll-mt-20">
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-bold text-slate-900 font-display">Linked parents and guardians</h3>
@@ -1752,10 +1827,10 @@ export default function StudentProfileView() {
             </div>
           )}
         </div>
-      )}
+      </section>
 
-      {/* 4. ACADEMICS TAB */}
-      {activeTab === "academics" && (
+      {/* 4. ACADEMICS SECTION */}
+      <section id="section-academics" className="scroll-mt-20">
         <div className="bg-white border border-[#E6EAF3] rounded-xl p-6 shadow-2xs space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-bold text-slate-900 font-display">Enrollment history</h3>
@@ -1785,10 +1860,10 @@ export default function StudentProfileView() {
             <div className="text-xs text-slate-500 italic">No formal enrollment records found.</div>
           )}
         </div>
-      )}
+      </section>
 
-      {/* 5. DOCUMENTS TAB (Document Vault - Spec A4.4) */}
-      {activeTab === "documents" && (
+      {/* 5. DOCUMENTS SECTION (Document Vault - Spec A4.4) */}
+      <section id="section-documents" className="scroll-mt-20">
         <div className="bg-white border border-[#E6EAF3] rounded-xl p-6 shadow-2xs space-y-6">
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div>
@@ -1979,10 +2054,11 @@ export default function StudentProfileView() {
             </div>
           )}
         </div>
-      )}
+      </section>
 
-      {/* 6. MEDICAL TAB (Permission gated: students.medical.read) */}
-      {activeTab === "medical" && canReadMedical && (
+      {/* 6. MEDICAL SECTION (Permission gated: students.medical.read) */}
+      {canReadMedical && (
+        <section id="section-medical" className="scroll-mt-20">
         <div className="bg-white border border-[#E6EAF3] rounded-xl p-6 shadow-2xs space-y-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -2185,10 +2261,11 @@ export default function StudentProfileView() {
             </div>
           )}
         </div>
+        </section>
       )}
 
-      {/* 7. TIMELINE TAB */}
-      {activeTab === "timeline" && (
+      {/* 7. TIMELINE SECTION */}
+      <section id="section-timeline" className="scroll-mt-20">
         <div className="bg-white border border-[#E6EAF3] rounded-xl p-6 shadow-2xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
             <div>
@@ -2313,18 +2390,10 @@ export default function StudentProfileView() {
             )}
           </div>
         </div>
-      )}
+      </section>
 
-      {/* 8. FEES TAB */}
-      {activeTab === "fees" && profile && (
-        <StudentLedgerTab
-          studentId={profile.id}
-          studentName={`${profile.first_name} ${profile.last_name}`.trim()}
-        />
-      )}
-
-      {/* 9. TRANSPORT TAB (Spec C5.1, C5.3, C7) */}
-      {activeTab === "transport" && (
+      {/* 8. TRANSPORT SECTION (Spec C5.1, C5.3, C7) */}
+      <section id="section-transport" className="scroll-mt-20">
         <div className="space-y-6">
           {/* Header Actions */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs">
@@ -2764,6 +2833,17 @@ export default function StudentProfileView() {
             />
           )}
         </div>
+      </section>
+      </div>
+      )}
+
+      {/* TAB 2: FEES */}
+      {activeTab === "fees" && profile && (
+        <StudentLedgerTab
+          studentId={profile.id}
+          studentName={`${profile.first_name} ${profile.last_name}`.trim()}
+          onExportData={handleExportData}
+        />
       )}
 
       {/* ================= MODALS ================= */}

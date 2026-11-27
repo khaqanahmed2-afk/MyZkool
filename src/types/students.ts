@@ -976,6 +976,7 @@ export interface ImportValidationRow {
   warnings?: string[];
   is_valid: boolean;
   is_duplicate_db?: boolean;
+  is_sibling_match?: boolean;
 }
 
 export interface ImportValidationResult {
@@ -985,6 +986,7 @@ export interface ImportValidationResult {
   invalid_rows_count: number;
   warning_rows_count?: number;
   duplicate_rows_count?: number;
+  potential_siblings_count?: number;
   rows: ImportValidationRow[];
   can_commit: boolean;
   column_mapping: Record<string, string>;

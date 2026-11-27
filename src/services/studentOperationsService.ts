@@ -11,6 +11,7 @@
  */
 
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
+import { parseExcelRecords } from "./studentExcelImportService";
 import {
   Student,
   StudentStatus,
@@ -551,16 +552,39 @@ export async function parseAndValidateImportCSV(
   schoolId: string,
   csvContent: string,
   customColumnMapping?: Record<string, string>,
-  knownClassesInput?: { name: string; id?: string; sections?: { name: string; id?: string }[] }[] | string[]
+  knownClassesInput?: { name: string; id?: string; sections?: { name: string; id?: string }[] }[] | string[],
+  fileName: string = "students_import.csv"
 ): Promise<ImportValidationResult> {
   const records = parseCSVRecords(csvContent);
+  return validateImportRecords(schoolId, records, fileName, customColumnMapping, knownClassesInput);
+}
+
+export async function parseAndValidateImportExcel(
+  schoolId: string,
+  excelBuffer: ArrayBuffer,
+  customColumnMapping?: Record<string, string>,
+  knownClassesInput?: { name: string; id?: string; sections?: { name: string; id?: string }[] }[] | string[],
+  fileName: string = "students_import.xlsx"
+): Promise<ImportValidationResult> {
+  const records = await parseExcelRecords(excelBuffer);
+  return validateImportRecords(schoolId, records, fileName, customColumnMapping, knownClassesInput);
+}
+
+export async function validateImportRecords(
+  schoolId: string,
+  records: string[][],
+  fileName: string,
+  customColumnMapping?: Record<string, string>,
+  knownClassesInput?: { name: string; id?: string; sections?: { name: string; id?: string }[] }[] | string[]
+): Promise<ImportValidationResult> {
 
   if (records.length === 0) {
     return {
-      file_name: "import.csv",
+      file_name: fileName,
       total_rows: 0,
       valid_rows_count: 0,
       invalid_rows_count: 0,
+      potential_siblings_count: 0,
       rows: [],
       can_commit: false,
       column_mapping: {},
@@ -623,6 +647,25 @@ export async function parseAndValidateImportCSV(
       dbAdmissionNoSet.add(s.admission_no.trim().toLowerCase());
     }
   });
+
+  // Load existing parent phones in school DB to detect potential sibling matches
+  const dbParentPhoneSet = new Set<string>();
+  if (isSupabaseConfigured) {
+    try {
+      const { data: parentsData } = await supabase
+        .from("parents")
+        .select("phone")
+        .eq("school_id", schoolId);
+      if (parentsData) {
+        parentsData.forEach((p: any) => {
+          const digits = String(p.phone || "").replace(/\D/g, "").slice(-10);
+          if (digits.length === 10) dbParentPhoneSet.add(digits);
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
 
   const validationRows: ImportValidationRow[] = [];
   const seenKeysInFile = new Set<string>();
@@ -863,13 +906,35 @@ export async function parseAndValidateImportCSV(
   const warningCount = validationRows.filter((r) => r.warnings && r.warnings.length > 0).length;
   const duplicateCount = validationRows.filter((r) => r.is_duplicate_db).length;
 
+  // Detect potential sibling matches via shared 10-digit parent phone (in DB or within file)
+  const filePhoneCounts = new Map<string, number>();
+  validationRows.forEach((r) => {
+    const digits = String(r.data.parent_phone || "").replace(/\D/g, "").slice(-10);
+    if (digits.length === 10) {
+      filePhoneCounts.set(digits, (filePhoneCounts.get(digits) || 0) + 1);
+    }
+  });
+
+  let potentialSiblingsCount = 0;
+  validationRows.forEach((r) => {
+    if (r.is_duplicate_db) return;
+    const digits = String(r.data.parent_phone || "").replace(/\D/g, "").slice(-10);
+    if (digits.length === 10 && (dbParentPhoneSet.has(digits) || (filePhoneCounts.get(digits) || 0) > 1)) {
+      r.is_sibling_match = true;
+      potentialSiblingsCount++;
+      r.warnings = r.warnings || [];
+      r.warnings.push("Potential sibling match (shared parent phone)");
+    }
+  });
+
   return {
-    file_name: "students_import.csv",
+    file_name: fileName,
     total_rows: validationRows.length,
     valid_rows_count: validCount,
     invalid_rows_count: invalidCount,
     warning_rows_count: warningCount,
     duplicate_rows_count: duplicateCount,
+    potential_siblings_count: potentialSiblingsCount,
     rows: validationRows,
     can_commit: validCount > 0,
     column_mapping: mapping,

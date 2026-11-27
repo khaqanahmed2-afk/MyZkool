@@ -43,13 +43,17 @@ import {
   generateImportTemplate,
   parseCSVRecords,
   autoMapColumns,
-  parseAndValidateImportCSV,
+  validateImportRecords,
   generateErrorReportCSV,
   commitImportBatch,
   getImportBatches,
   rollbackImportBatch,
   checkSchoolStudentLimit,
 } from "../../../services/studentOperationsService";
+import {
+  generateExcelImportTemplate,
+  parseExcelRecords,
+} from "../../../services/studentExcelImportService";
 import {
   ImportBatch,
   ImportValidationResult,
@@ -101,10 +105,13 @@ export default function StudentBulkImport() {
   const [activeTab, setActiveTab] = useState<"import" | "history">("import");
 
   // Import Data State
-  const csvContentRef = useRef<string>("");
+  const recordsRef = useRef<string[][]>([]);
   const [rawHeaders, setRawHeaders] = useState<string[]>([]);
   const [columnMapping, setColumnMapping] = useState<Record<string, string>>({});
   const [fileName, setFileName] = useState<string>("");
+  const [isDragging, setIsDragging] = useState(false);
+  const [isDownloadingExcel, setIsDownloadingExcel] = useState(false);
+  const [isParsingFile, setIsParsingFile] = useState(false);
   const [validationResult, setValidationResult] = useState<ImportValidationResult | null>(null);
   const [filterErrorsOnly, setFilterErrorsOnly] = useState(false);
   const [commitProgress, setCommitProgress] = useState(0);
@@ -164,7 +171,30 @@ export default function StudentBulkImport() {
     };
   }, [targetSchoolId]);
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadExcelTemplate = async () => {
+    setErrorMsg(null);
+    setIsDownloadingExcel(true);
+    try {
+      const { buffer, filename } = await generateExcelImportTemplate(classesRef.current);
+      const blob = new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", filename);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Failed to generate Excel template");
+    } finally {
+      setIsDownloadingExcel(false);
+    }
+  };
+
+  const handleDownloadCsvTemplate = () => {
     const { csv, filename } = generateImportTemplate(classesRef.current);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -177,53 +207,71 @@ export default function StudentBulkImport() {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
-  const handleFileUpload = (file: File) => {
+  const handleFileUpload = async (file: File) => {
     setErrorMsg(null);
-    if (!file.name.endsWith(".csv") && !file.name.endsWith(".txt")) {
-      setErrorMsg("Please upload a standard CSV file (.csv)");
+    const lowerName = file.name.toLowerCase();
+    const isExcel = lowerName.endsWith(".xlsx");
+    const isCsv = lowerName.endsWith(".csv") || lowerName.endsWith(".txt");
+
+    if (!isExcel && !isCsv) {
+      setErrorMsg("Unsupported file format. Please upload an Excel (.xlsx) or CSV (.csv) file.");
       return;
     }
+
     setFileName(file.name);
+    setIsParsingFile(true);
 
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const content = (e.target?.result as string) || "";
-      csvContentRef.current = content;
-      try {
-        const parsedRecords = parseCSVRecords(content);
-        if (parsedRecords.length === 0) {
-          throw new Error("Uploaded CSV file is empty");
-        }
-
-        const headers = parsedRecords[0];
-        setRawHeaders(headers);
-
-        const autoMap = autoMapColumns(headers);
-        setColumnMapping(autoMap);
-
-        // Check if all required columns are auto-mapped
-        const missingRequired = TARGET_COLUMNS.filter(
-          (col) => col.required && (autoMap[col.key] === undefined || autoMap[col.key] === "")
-        );
-
-        if (missingRequired.length > 0) {
-          // Send to mapping step if required headers are unrecognized
-          setStep("mapping");
-        } else {
-          // Directly validate if all required columns are recognized
-          await runValidation(content, autoMap);
-        }
-      } catch (err: any) {
-        setErrorMsg(err.message || "Failed to parse CSV file");
+    try {
+      let parsedRecords: string[][];
+      if (isExcel) {
+        const buffer = await file.arrayBuffer();
+        parsedRecords = await parseExcelRecords(buffer);
+      } else {
+        const content = await file.text();
+        parsedRecords = parseCSVRecords(content);
       }
-    };
-    reader.readAsText(file);
+
+      if (parsedRecords.length === 0) {
+        throw new Error("Uploaded file is empty.");
+      }
+
+      recordsRef.current = parsedRecords;
+      const headers = parsedRecords[0];
+      setRawHeaders(headers);
+
+      const autoMap = autoMapColumns(headers);
+      setColumnMapping(autoMap);
+
+      const missingRequired = TARGET_COLUMNS.filter(
+        (col) => col.required && (autoMap[col.key] === undefined || autoMap[col.key] === "")
+      );
+
+      if (missingRequired.length > 0) {
+        setStep("mapping");
+      } else {
+        await runValidation(parsedRecords, autoMap, file.name);
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Failed to parse uploaded file");
+    } finally {
+      setIsParsingFile(false);
+    }
   };
 
-  const runValidation = async (content: string, mapping: Record<string, string>) => {
+  const runValidation = async (
+    records: string[][],
+    mapping: Record<string, string>,
+    uploadedFileName: string = fileName || "students_import.xlsx"
+  ) => {
     setErrorMsg(null);
     try {
-      const result = await parseAndValidateImportCSV(schoolIdRef.current, content, mapping, classesRef.current);
+      const result = await validateImportRecords(
+        schoolIdRef.current,
+        records,
+        uploadedFileName,
+        mapping,
+        classesRef.current
+      );
       setValidationResult(result);
       setPreviewPage(1);
       setStep("validate");
@@ -343,7 +391,7 @@ export default function StudentBulkImport() {
         <StudentPageHeader
           currentPage="Bulk Import"
           title="Student Bulk Import"
-          description="Import up to 2,000 student records at once via CSV with automatic duplicate check and sibling linking."
+          description="Import up to 2,000 student records via Excel (.xlsx) or CSV with automatic validation, duplicate checks, and sibling linking."
         />
 
         {/* Plan Limit Indicator */}
@@ -415,71 +463,109 @@ export default function StudentBulkImport() {
           {/* STEP 1: Upload Dropzone */}
           {step === "upload" && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {/* Instructions & Template */}
-              <div className="md:col-span-1 bg-gray-50 p-6 rounded-xl border border-gray-200 space-y-4">
-                <div className="flex items-center gap-2 text-blue-600 font-semibold">
+              {/* Instructions & Template Downloads */}
+              <div className="md:col-span-1 bg-slate-50/80 p-6 rounded-xl border border-[#E6EAF3] space-y-4">
+                <div className="flex items-center gap-2 text-[#2158E0] font-semibold text-sm">
                   <FileSpreadsheet className="w-5 h-5" />
                   <span>Step 1: Download Template</span>
                 </div>
-                <p className="text-sm text-gray-600">
-                  Download a CSV template prefilled with your school's classes and sections.
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Download our Excel workbook prefilled with your school&apos;s classes, sections, and dropdown validations.
                 </p>
-                <div className="space-y-2 text-xs text-gray-500">
-                  <p className="font-semibold text-gray-700">Required fields:</p>
+                <div className="space-y-1.5 text-xs text-slate-600 bg-white border border-slate-200 rounded-lg p-3">
+                  <p className="font-semibold text-slate-800">How to fill the workbook:</p>
                   <ul className="list-disc pl-4 space-y-1">
-                    <li>First Name & Last Name</li>
-                    <li>Date of Birth (YYYY-MM-DD or DD/MM/YYYY)</li>
-                    <li>Gender (male / female / other)</li>
-                    <li>Class Name</li>
-                    <li>Parent Name & 10-digit Mobile Phone</li>
+                    <li>Enter student rows in the <strong>Student Data</strong> sheet starting from row 2.</li>
+                    <li>Dark-red headers are required; navy headers are optional.</li>
+                    <li>Use the built-in dropdowns for Class, Section, Gender, and Category.</li>
+                    <li>Shared 10-digit parent mobile numbers link siblings automatically.</li>
                   </ul>
-                  <p className="font-semibold text-gray-700 pt-1">Optional fields:</p>
-                  <p className="text-gray-600">
-                    Existing Admission No, SR No, Section, Roll No, Admission Date, Category, Address.
-                  </p>
-                  <p className="mt-2 text-blue-700 bg-blue-50 p-2 rounded">
-                    <strong>Tip:</strong> Sibling linking happens automatically when parent phone numbers match!
-                  </p>
                 </div>
-                <button
-                  onClick={handleDownloadTemplate}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 rounded-lg font-medium hover:bg-gray-100 shadow-sm"
-                >
-                  <Download className="w-4 h-4 text-blue-600" />
-                  Download Prefilled Template
-                </button>
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleDownloadExcelTemplate}
+                    disabled={isDownloadingExcel}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-[#2158E0] hover:bg-[#1A46B8] text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>
+                      {isDownloadingExcel ? "Preparing Workbook..." : "Download Excel Template (.xlsx)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadCsvTemplate}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Download CSV Template (.csv)</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Upload Box */}
-              <div className="md:col-span-2 border-2 border-dashed border-gray-300 rounded-xl p-8 flex flex-col items-center justify-center text-center hover:border-blue-500 transition-colors bg-white">
-                <Upload className="w-12 h-12 text-blue-500 mb-3" />
-                <h3 className="text-lg font-semibold text-gray-900 mb-1">
-                  Upload Student CSV File
+              {/* Upload Box with Drag & Drop */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  if (planLimits?.is_blocked) return;
+                  const droppedFile = e.dataTransfer.files?.[0];
+                  if (droppedFile) handleFileUpload(droppedFile);
+                }}
+                className={`md:col-span-2 border-2 border-dashed rounded-xl p-8 flex flex-col items-center justify-center text-center transition-colors bg-white ${
+                  isDragging
+                    ? "border-[#2158E0] bg-blue-50/40"
+                    : "border-slate-300 hover:border-[#2158E0]"
+                }`}
+              >
+                <Upload className="w-11 h-11 text-[#2158E0] mb-3" />
+                <h3 className="text-base font-bold text-slate-900 mb-1">
+                  Upload Student Workbook or CSV
                 </h3>
-                <p className="text-sm text-gray-500 mb-4">
-                  Drag and drop your populated file here, or click to browse (Max 2,000 rows).
+                <p className="text-xs text-slate-500 mb-2">
+                  Drag and drop your populated file here, or click to browse.
                 </p>
+                <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500 mb-5">
+                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                    Accepted: .xlsx, .csv
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                    Max 2,000 rows
+                  </span>
+                </div>
                 <input
                   type="file"
                   ref={fileInputRef}
-                  accept=".csv,text/csv"
+                  accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
                       handleFileUpload(e.target.files[0]);
+                      e.target.value = "";
                     }
                   }}
                 />
                 <button
+                  type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={planLimits?.is_blocked}
-                  className={`px-5 py-2.5 rounded-lg text-white font-medium shadow transition-colors ${
-                    planLimits?.is_blocked
-                      ? "bg-gray-400 cursor-not-allowed"
-                      : "bg-blue-600 hover:bg-blue-700"
+                  disabled={planLimits?.is_blocked || isParsingFile}
+                  className={`px-5 py-2.5 rounded-xl text-white text-xs font-semibold transition-colors cursor-pointer ${
+                    planLimits?.is_blocked || isParsingFile
+                      ? "bg-slate-400 cursor-not-allowed"
+                      : "bg-[#2158E0] hover:bg-[#1A46B8]"
                   }`}
                 >
-                  {planLimits?.is_blocked ? "School Limit Reached" : "Select CSV File"}
+                  {planLimits?.is_blocked
+                    ? "School Limit Reached"
+                    : isParsingFile
+                    ? "Reading File..."
+                    : "Select File to Upload"}
                 </button>
               </div>
             </div>
@@ -556,7 +642,7 @@ export default function StudentBulkImport() {
                   Cancel
                 </button>
                 <button
-                  onClick={() => runValidation(csvContentRef.current, columnMapping)}
+                  onClick={() => runValidation(recordsRef.current, columnMapping, fileName)}
                   className="px-5 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 shadow"
                 >
                   Validate & Preview Data <ArrowRight className="w-4 h-4 inline-block ml-1" />
@@ -569,29 +655,43 @@ export default function StudentBulkImport() {
           {step === "validate" && validationResult && (
             <div className="space-y-4">
               {/* Summary Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                <div className="bg-white p-4 rounded-lg border shadow-sm">
-                  <div className="text-xs text-gray-500 uppercase font-semibold">Total Rows</div>
-                  <div className="text-2xl font-bold text-gray-900 mt-1">{validationResult.total_rows}</div>
-                </div>
-                <div className="bg-green-50 p-4 rounded-lg border border-green-200 shadow-sm">
-                  <div className="text-xs text-green-700 uppercase font-semibold flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Ready to Import
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+                <div className="bg-white p-4 rounded-xl border border-[#E6EAF3]">
+                  <div className="text-xs text-slate-500 font-semibold">Total Rows Detected</div>
+                  <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                    {validationResult.total_rows}
                   </div>
-                  <div className="text-2xl font-bold text-green-700 mt-1">{validationResult.valid_rows_count}</div>
                 </div>
-                <div className="bg-red-50 p-4 rounded-lg border border-red-200 shadow-sm">
-                  <div className="text-xs text-red-700 uppercase font-semibold flex items-center gap-1">
-                    <XCircle className="w-3.5 h-3.5" /> Rows with Errors
+                <div className="bg-emerald-50/60 p-4 rounded-xl border border-emerald-200">
+                  <div className="text-xs text-emerald-700 font-semibold flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Valid Records
                   </div>
-                  <div className="text-2xl font-bold text-red-700 mt-1">{validationResult.invalid_rows_count}</div>
+                  <div className="text-2xl font-bold text-emerald-700 mt-1 tabular-nums">
+                    {validationResult.valid_rows_count}
+                  </div>
                 </div>
-                <div className="bg-amber-50 p-4 rounded-lg border border-amber-200 shadow-sm">
-                  <div className="text-xs text-amber-800 uppercase font-semibold flex items-center gap-1">
-                    <AlertTriangle className="w-3.5 h-3.5" /> DB Matches / Warnings
+                <div className="bg-red-50/60 p-4 rounded-xl border border-red-200">
+                  <div className="text-xs text-red-700 font-semibold flex items-center gap-1">
+                    <XCircle className="w-3.5 h-3.5" /> Invalid Records
                   </div>
-                  <div className="text-2xl font-bold text-amber-800 mt-1">
+                  <div className="text-2xl font-bold text-red-700 mt-1 tabular-nums">
+                    {validationResult.invalid_rows_count}
+                  </div>
+                </div>
+                <div className="bg-amber-50/60 p-4 rounded-xl border border-amber-200">
+                  <div className="text-xs text-amber-800 font-semibold flex items-center gap-1">
+                    <AlertTriangle className="w-3.5 h-3.5" /> Duplicate Records
+                  </div>
+                  <div className="text-2xl font-bold text-amber-800 mt-1 tabular-nums">
                     {validationResult.duplicate_rows_count || 0}
+                  </div>
+                </div>
+                <div className="bg-blue-50/60 p-4 rounded-xl border border-blue-200 col-span-2 sm:col-span-1">
+                  <div className="text-xs text-blue-700 font-semibold flex items-center gap-1">
+                    <Layers className="w-3.5 h-3.5" /> Potential Sibling Matches
+                  </div>
+                  <div className="text-2xl font-bold text-blue-700 mt-1 tabular-nums">
+                    {validationResult.potential_siblings_count || 0}
                   </div>
                 </div>
               </div>
