@@ -5,12 +5,14 @@ interface GoogleAuthButtonProps {
   label?: string;
   onError?: (error: string) => void;
   disabled?: boolean;
+  className?: string;
 }
 
 export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
   label = "Continue with Google",
   onError,
   disabled = false,
+  className = "",
 }) => {
   const { signInWithGoogle } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
@@ -34,12 +36,12 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
       type="button"
       onClick={handleClick}
       disabled={disabled || isLoading}
-      className="w-full flex items-center justify-center gap-3 py-2.5 sm:py-3 px-4 bg-white border border-slate-200 hover:bg-slate-50 active:bg-slate-100 text-slate-700 hover:text-slate-900 text-sm font-semibold rounded-xl transition duration-150 shadow-2xs hover:shadow-xs focus:ring-3 focus:ring-slate-200/50 outline-hidden disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+      className={`w-full flex items-center justify-center gap-3 py-2.5 sm:py-3 px-4 bg-white border border-[#DCE5F4] hover:bg-slate-50 active:bg-slate-100 text-[#081B45] text-sm font-semibold rounded-[12px] transition duration-150 shadow-[0_2px_6px_rgba(8,27,69,0.04)] hover:shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0755FF] outline-hidden disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer ${className}`}
     >
       {isLoading ? (
-        <div className="w-4 h-4 border-2 border-slate-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-5 h-5 border-2 border-slate-500 border-t-transparent rounded-full animate-spin" />
       ) : (
-        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
           <path
             fill="#4285F4"
             d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"

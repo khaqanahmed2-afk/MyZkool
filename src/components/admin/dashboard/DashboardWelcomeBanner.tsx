@@ -34,7 +34,7 @@ export const DashboardWelcomeBanner = React.memo(function DashboardWelcomeBanner
       {/* Decorative campus architecture on the right */}
       <div className="absolute right-0 top-0 bottom-0 w-full sm:w-1/2 lg:w-2/5 pointer-events-none opacity-25 sm:opacity-90 overflow-hidden hidden sm:flex items-center justify-end">
         <img
-          src="/dashboard-school-hero.jpg"
+          src="/dashboard-school-hero.webp"
           alt="School Campus"
           className="h-full w-full object-cover object-right"
           style={{

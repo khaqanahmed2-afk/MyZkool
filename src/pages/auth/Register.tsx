@@ -1,10 +1,9 @@
-import React, { useState } from "react";
+﻿import React, { useState } from "react";
 import { Link, useNavigate, Navigate } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { AuthLayout } from "../../components/auth/AuthLayout";
 import { GoogleAuthButton } from "../../components/auth/GoogleAuthButton";
 import { AuthSubmitButton } from "../../components/auth/AuthSubmitButton";
-import { LegalModal, LegalDocType } from "../../components/ui/LegalModal";
 import {
   User,
   Mail,
@@ -21,8 +20,39 @@ import { usePageMetadata } from "../../hooks/usePageMetadata";
 export default function Register() {
   usePageMetadata({
     title: "Register Your School, Start Free Setup",
-    description: "Create your school website and setup your management ERP in minutes. Built for Indian K-12 schools.",
+    description:
+      "Create your school website and setup your management ERP in minutes. Built for Indian K-12 schools.",
     canonical: "https://myzkool.in/register",
+    structuredData: {
+      "@context": "https://schema.org",
+      "@type": "WebPage",
+      name: "Register Your School | MyZkool",
+      description:
+        "Create your school website and set up your cloud school management ERP on MyZkool.",
+      url: "https://myzkool.in/register",
+      isPartOf: {
+        "@type": "WebSite",
+        name: "MyZkool",
+        url: "https://myzkool.in",
+      },
+      breadcrumb: {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "Home",
+            item: "https://myzkool.in/",
+          },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: "Register School",
+            item: "https://myzkool.in/register",
+          },
+        ],
+      },
+    },
   });
 
   const navigate = useNavigate();
@@ -35,16 +65,13 @@ export default function Register() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [agreeTerms, setAgreeTerms] = useState(false);
+  const [marketingConsent, setMarketingConsent] = useState(false);
 
   // UI state
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Legal Modal State
-  const [isLegalModalOpen, setIsLegalModalOpen] = useState(false);
-  const [legalModalDoc, setLegalModalDoc] = useState<LegalDocType>("terms");
 
   // If already logged in, redirect to onboarding or admin
   if (isAuthenticated && !loading) {
@@ -150,13 +177,7 @@ export default function Register() {
     }
   };
 
-  const openLegalModal = (doc: LegalDocType) => {
-    setLegalModalDoc(doc);
-    setIsLegalModalOpen(true);
-  };
-
   return (
-    <>
       <AuthLayout
         title="Register your school"
         subtitle="Set up your digital campus workspace in under 2 minutes."
@@ -379,8 +400,8 @@ export default function Register() {
             </p>
           )}
 
-          {/* Terms & Privacy Agreement */}
-          <div className="pt-1">
+          {/* Required Contractual Terms & Privacy Agreement */}
+          <div className="pt-1 space-y-2.5">
             <div className="flex items-start gap-2.5 select-none">
               <input
                 id="agreeTerms"
@@ -390,30 +411,62 @@ export default function Register() {
                 checked={agreeTerms}
                 onChange={(e) => setAgreeTerms(e.target.checked)}
                 disabled={isSubmitting}
-                aria-label="I agree to the Terms of Service and Privacy Policy"
+                aria-label="I agree to the Terms of Service, Privacy Policy, and Refund Policy"
                 className="w-4 h-4 mt-0.5 rounded border-slate-300 text-[#1E5AF6] focus:ring-[#1E5AF6] cursor-pointer"
               />
               <span className="text-xs text-slate-600 leading-relaxed">
                 <label htmlFor="agreeTerms" className="cursor-pointer">
                   I agree to the
                 </label>{" "}
-                <button
-                  type="button"
-                  onClick={() => openLegalModal("terms")}
-                  className="text-[#1E5AF6] font-semibold hover:underline cursor-pointer"
+                <Link
+                  to="/terms-of-service"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#1D4ED8] font-semibold hover:underline"
                 >
                   Terms of Service
-                </button>{" "}
-                and{" "}
-                <button
-                  type="button"
-                  onClick={() => openLegalModal("privacy")}
-                  className="text-[#1E5AF6] font-semibold hover:underline cursor-pointer"
+                </Link>
+                ,{" "}
+                <Link
+                  to="/privacy-policy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#1D4ED8] font-semibold hover:underline"
                 >
                   Privacy Policy
-                </button>
-                .
+                </Link>
+                , and{" "}
+                <Link
+                  to="/refund-policy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#1D4ED8] font-semibold hover:underline"
+                >
+                  Refund &amp; Cancellation Policy
+                </Link>
+                . <span className="text-red-500">*</span>
               </span>
+            </div>
+
+            {/* Optional Product & Marketing Updates Consent (separate from contractual acceptance) */}
+            <div className="flex items-start gap-2.5 select-none">
+              <input
+                id="marketingConsent"
+                name="marketingConsent"
+                type="checkbox"
+                checked={marketingConsent}
+                onChange={(e) => setMarketingConsent(e.target.checked)}
+                disabled={isSubmitting}
+                aria-label="Optional: Receive product updates and announcements from MyZkool"
+                className="w-4 h-4 mt-0.5 rounded border-slate-300 text-[#1E5AF6] focus:ring-[#1E5AF6] cursor-pointer"
+              />
+              <label
+                htmlFor="marketingConsent"
+                className="text-[11px] text-slate-500 leading-relaxed cursor-pointer"
+              >
+                Optional: I would like to receive product updates and educational
+                announcements from MyZkool.
+              </label>
             </div>
           </div>
 
@@ -427,7 +480,7 @@ export default function Register() {
           {/* Divider */}
           <div className="relative my-4 flex items-center justify-center">
             <div className="w-full border-t border-slate-200" />
-            <span className="bg-white px-3 text-[10px] font-bold text-slate-400 uppercase tracking-widest absolute">
+            <span className="bg-white px-3 text-[10px] font-bold text-[#64748B] uppercase tracking-widest absolute">
               Or continue with
             </span>
           </div>
@@ -440,13 +493,6 @@ export default function Register() {
           />
         </form>
       </AuthLayout>
-
-      {/* Terms & Privacy Modal */}
-      <LegalModal
-        isOpen={isLegalModalOpen}
-        initialDoc={legalModalDoc}
-        onClose={() => setIsLegalModalOpen(false)}
-      />
-    </>
   );
 }
+

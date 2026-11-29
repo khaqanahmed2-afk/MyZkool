@@ -33,6 +33,7 @@ export default defineConfig(() => {
       chunkSizeWarningLimit: 600,
       rollupOptions: {
         output: {
+          experimentalMinChunkSize: 20000,
           manualChunks(id) {
             if (!id.includes('node_modules')) return;
 
@@ -48,10 +49,6 @@ export default defineConfig(() => {
             // Supabase: only loaded in AppRoutes (auth/admin path)
             if (id.includes('@supabase')) {
               return 'vendor-supabase';
-            }
-            // Lucide: tree-shaken at import level but still grouped here
-            if (id.includes('lucide-react')) {
-              return 'vendor-icons';
             }
             // Leaflet: transport map
             if (id.includes('leaflet')) {

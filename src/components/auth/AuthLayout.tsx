@@ -66,7 +66,7 @@ export const AuthLayout: React.FC<AuthLayoutProps> = ({
       />
 
       {/* ─── MAIN CENTERED TWO-COLUMN CARD ─── */}
-      <div className="w-full max-w-5xl xl:max-w-6xl bg-white rounded-3xl lg:rounded-[32px] shadow-2xl shadow-blue-950/10 border-4 sm:border-[6px] border-white/95 overflow-hidden relative flex flex-col lg:flex-row my-auto z-10 transition-colors duration-300">
+      <main id="main-content" className="w-full max-w-5xl xl:max-w-6xl bg-white rounded-3xl lg:rounded-[32px] shadow-2xl shadow-blue-950/10 border-4 sm:border-[6px] border-white/95 overflow-hidden relative flex flex-col lg:flex-row my-auto z-10 transition-colors duration-300">
         
         {/* ─── LEFT BRANDING PANEL (Approx 45% Width, Pale Blue Gradient) ─── */}
         <div className="w-full lg:w-[45%] xl:w-[44%] bg-gradient-to-b from-[#F2F7FF] via-[#EBF3FE] to-[#DFEEFD] p-6 sm:p-8 xl:p-10 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-blue-100/80 relative overflow-hidden">
@@ -114,10 +114,11 @@ export const AuthLayout: React.FC<AuthLayoutProps> = ({
             <div className="relative rounded-2xl overflow-hidden border border-white/90 shadow-md bg-white/60 p-2 group hover:shadow-lg transition-shadow duration-300">
               <div className="relative overflow-hidden rounded-xl bg-slate-900">
                 <img
-                  src="/hero-laptop.png"
+                  src="/hero-laptop.webp"
                   alt="MyZkool School ERP Dashboard and Mobile App Preview"
                   className="w-full h-auto object-cover transform group-hover:scale-[1.02] transition-transform duration-500"
                   loading="lazy"
+                  decoding="async"
                 />
               </div>
 
@@ -247,11 +248,11 @@ export const AuthLayout: React.FC<AuthLayoutProps> = ({
           </div>
 
           {/* Bottom Copyright */}
-          <div className="pt-6 text-center text-[11px] text-slate-400">
+          <div className="pt-6 text-center text-[11px] text-[#64748B]">
             <span>© {new Date().getFullYear()} MyZkool Platform, Enterprise School Management</span>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

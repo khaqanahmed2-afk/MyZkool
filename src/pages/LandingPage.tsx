@@ -1,24 +1,22 @@
 import React, { useState, useEffect, lazy, Suspense } from "react";
 import { Navbar } from "../components/layout/Navbar";
 import { Hero } from "../components/sections/Hero";
-import { DashboardPreview } from "../components/sections/DashboardPreview";
 import { TrustStrip } from "../components/sections/TrustStrip";
-import { Philosophy } from "../components/sections/Philosophy";
-import { Features } from "../components/sections/Features";
-import { WebsiteBuilderShowcase } from "../components/sections/WebsiteBuilderShowcase";
-import { AcademicsShowcase } from "../components/sections/AcademicsShowcase";
-import { WhatsAppSpotlight } from "../components/sections/WhatsAppSpotlight";
-import { HowItWorks } from "../components/sections/HowItWorks";
-import { Roadmap } from "../components/sections/Roadmap";
-import { Pricing } from "../components/sections/Pricing";
-import { FAQ } from "../components/sections/FAQ";
-import { FinalCTA } from "../components/sections/FinalCTA";
-import { Footer } from "../components/layout/Footer";
 import { useLandingModals } from "../hooks/useLandingModals";
 import { usePageMetadata } from "../hooks/usePageMetadata";
 import { FAQS } from "../data/landingData";
 
-// ── Lazy-load heavy modals and AI widget (not needed for first paint) ──────────
+// Lazy-load below-the-fold sections, modals, and AI advisor so Hero LCP & hydration stay fast
+const LandingBelowFold = lazy(() =>
+  import("../components/sections/LandingBelowFold").then((m) => ({
+    default: m.LandingBelowFold,
+  }))
+);
+const Footer = lazy(() =>
+  import("../components/layout/Footer").then((m) => ({
+    default: m.Footer,
+  }))
+);
 const DemoModal = lazy(() =>
   import("../components/ui/DemoModal").then((m) => ({ default: m.DemoModal }))
 );
@@ -29,7 +27,9 @@ const LegalModal = lazy(() =>
   import("../components/ui/LegalModal").then((m) => ({ default: m.LegalModal }))
 );
 const AiSchoolAdvisor = lazy(() =>
-  import("../components/sections/AiSchoolAdvisor").then((m) => ({ default: m.AiSchoolAdvisor }))
+  import("../components/sections/AiSchoolAdvisor").then((m) => ({
+    default: m.AiSchoolAdvisor,
+  }))
 );
 
 export default function LandingPage() {
@@ -48,29 +48,31 @@ export default function LandingPage() {
   } = useLandingModals();
 
   usePageMetadata({
-    title: "MyZkool, School Website Builder and Management ERP with WhatsApp",
+    title: "MyZkool | School Website Builder and Management ERP for Indian Schools",
     description:
-      "One unified platform for school websites, fee collections, attendance, report cards, and automated WhatsApp parent notifications. Zero IT team required.",
+      "One unified platform for school websites, admissions, fee collection, attendance, transport, and WhatsApp fee reminders. Built for Indian K-12 schools with no IT team required.",
     canonical: "https://myzkool.in/",
+    ogImage: "https://myzkool.in/assets/landing/og-preview.jpg",
     structuredData: {
       "@context": "https://schema.org",
       "@graph": [
         {
           "@type": "WebSite",
           "@id": "https://myzkool.in/#website",
-          "url": "https://myzkool.in/",
-          "name": "MyZkool",
-          "description": "School website builder and cloud ERP management platform with WhatsApp for Indian K-12 schools."
+          url: "https://myzkool.in/",
+          name: "MyZkool",
+          description:
+            "School website builder and cloud ERP management platform for Indian K-12 schools.",
         },
         {
           "@type": "FAQPage",
           "@id": "https://myzkool.in/#faq",
-          "mainEntity": FAQS.map((faq) => ({
+          mainEntity: FAQS.map((faq) => ({
             "@type": "Question",
-            "name": faq.question,
-            "acceptedAnswer": {
+            name: faq.question,
+            acceptedAnswer: {
               "@type": "Answer",
-              "text": faq.answer,
+              text: faq.answer,
             },
           })),
         },
@@ -78,73 +80,56 @@ export default function LandingPage() {
     },
   });
 
-  // Delay mounting the AI advisor until browser is idle / after initial paint
+  // Delay mounting AI advisor until browser is idle after initial paint
   const [showAdvisor, setShowAdvisor] = useState(false);
 
   useEffect(() => {
-    const id = requestIdleCallback
-      ? requestIdleCallback(() => setShowAdvisor(true), { timeout: 3000 })
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const id = win.requestIdleCallback
+      ? win.requestIdleCallback(() => setShowAdvisor(true), { timeout: 3000 })
       : window.setTimeout(() => setShowAdvisor(true), 2000);
     return () => {
-      if (requestIdleCallback) cancelIdleCallback(id as number);
-      else clearTimeout(id as number);
+      if (win.requestIdleCallback && win.cancelIdleCallback) {
+        win.cancelIdleCallback(id);
+      } else {
+        clearTimeout(id);
+      }
     };
   }, []);
 
   return (
-    <div className="min-h-screen bg-white text-[#141A2E] font-body selection:bg-blue-100 selection:text-[#2158E0]">
-      {/* 1. Professional Navigation Bar */}
+    <div className="min-h-screen bg-white text-[#0F172A] font-body selection:bg-[#EFF6FF] selection:text-[#2563EB]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#2563EB] focus:text-white focus:text-sm focus:font-semibold focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+
       <Navbar
         onOpenDemo={() => handleOpenDemo()}
         onOpenLogin={handleOpenLogin}
       />
 
-      {/* Main Page Flow following the 17-section structure */}
       <main id="main-content">
-        {/* 2. Hero Section with Value Proposition */}
         <Hero onOpenDemo={() => handleOpenDemo()} />
 
-        {/* 3. Product Dashboard Preview */}
-        <DashboardPreview onOpenDemo={() => handleOpenDemo()} />
-
-        {/* 4. Trust & Product Highlights */}
         <TrustStrip />
 
-        {/* 5. Problems MyZkool Solves for Schools */}
-        <Philosophy />
-
-        {/* 6, 8, 9. Core ERP Features, Fee Management & Smart Attendance */}
-        <Features />
-
-        {/* 7. School Website Builder Showcase */}
-        <WebsiteBuilderShowcase onOpenDemo={() => handleOpenDemo()} />
-
-        {/* 10. Staff, Examinations and Academic Management */}
-        <AcademicsShowcase onOpenDemo={() => handleOpenDemo()} />
-
-        {/* 11. Parent Communication and Mobile App */}
-        <WhatsAppSpotlight onOpenDemo={() => handleOpenDemo()} />
-
-        {/* 12. How MyZkool Works (4-Step Onboarding) */}
-        <HowItWorks />
-
-        {/* Innovation Pipeline: Product Roadmap */}
-        <Roadmap />
-
-        {/* 13 & 14. Pricing Plans & Feature Comparison Table */}
-        <Pricing onOpenDemo={(plan) => handleOpenDemo(plan)} />
-
-        {/* 15. Frequently Asked Questions */}
-        <FAQ />
-
-        {/* 16. Strong Conversion Section */}
-        <FinalCTA onOpenDemo={() => handleOpenDemo()} />
+        <Suspense fallback={null}>
+          <LandingBelowFold onOpenDemo={handleOpenDemo} />
+        </Suspense>
       </main>
 
-      {/* 17. Professional Footer */}
-      <Footer onOpenLegal={handleOpenLegal} />
+      <Suspense fallback={null}>
+        <div className="below-fold-section">
+          <Footer onOpenLegal={handleOpenLegal} />
+        </div>
+      </Suspense>
 
-      {/* Interactive Modals: only mount JS bundle when actually opened */}
       <Suspense fallback={null}>
         {isDemoModalOpen && (
           <DemoModal
@@ -172,7 +157,6 @@ export default function LandingPage() {
         )}
       </Suspense>
 
-      {/* AI School Advisor: deferred until browser is idle */}
       {showAdvisor && (
         <Suspense fallback={null}>
           <AiSchoolAdvisor />

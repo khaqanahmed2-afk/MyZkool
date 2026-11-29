@@ -120,7 +120,7 @@ export default function AboutPage() {
     description:
       "Discover MyZkool, an integrated school management and digital platform helping educational institutions simplify operations, improve communication, and build their digital presence.",
     canonical: "https://myzkool.in/about",
-    ogImage: "https://myzkool.in/hero-laptop.png",
+    ogImage: "https://myzkool.in/assets/landing/og-preview.jpg",
     structuredData: {
       "@context": "https://schema.org",
       "@type": "AboutPage",
@@ -130,16 +130,18 @@ export default function AboutPage() {
       url: "https://myzkool.in/about",
       mainEntity: {
         "@type": "Organization",
-        name: "MyZkool Technologies",
+        name: "MyZkool",
         url: "https://myzkool.in",
         foundingLocation: {
           "@type": "Place",
-          name: "Lucknow, Uttar Pradesh, India",
+          name: "Mawai, Ayodhya, Uttar Pradesh, India",
         },
         address: {
           "@type": "PostalAddress",
-          addressLocality: "Lucknow",
+          streetAddress: "Mawai",
+          addressLocality: "Ayodhya",
           addressRegion: "Uttar Pradesh",
+          postalCode: "224117",
           addressCountry: "India",
         },
       },
@@ -165,6 +167,12 @@ export default function AboutPage() {
 
   return (
     <div className="min-h-screen bg-white text-[#141A2E] font-body selection:bg-blue-100 selection:text-[#2158E0]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#2563EB] focus:text-white focus:text-sm focus:font-semibold focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {/* ── Global Header / Navigation ──────────────────────────────────── */}
       <Navbar onOpenDemo={handleOpenDemo} onOpenLogin={handleOpenLogin} />
 
@@ -267,7 +275,7 @@ export default function AboutPage() {
                 <div className="flex items-center gap-2 text-xs text-[#64748B] pt-1">
                   <MapPin className="w-3.5 h-3.5 text-[#2158E0] shrink-0" />
                   <span>
-                    MyZkool Technologies &bull; Lucknow, Uttar Pradesh, India
+                    MyZkool &bull; Mawai, Ayodhya, Uttar Pradesh, India – 224117
                   </span>
                 </div>
               </div>
@@ -321,7 +329,7 @@ export default function AboutPage() {
                       <picture>
                         <source srcSet="/hero-laptop.webp" type="image/webp" />
                         <img
-                          src="/hero-laptop.png"
+                          src="/hero-laptop.webp"
                           alt="MyZkool Integrated School Management Dashboard"
                           className="w-full h-auto object-contain block"
                           width={1517}
@@ -337,7 +345,7 @@ export default function AboutPage() {
                       <picture>
                         <source srcSet="/myzkoolp.webp" type="image/webp" />
                         <img
-                          src="/myzkoolp.png"
+                          src="/myzkoolp.webp"
                           alt="MyZkool Connected Parent Mobile Experience"
                           className="w-full h-auto object-contain block select-none pointer-events-none"
                           width={1024}
@@ -390,9 +398,9 @@ export default function AboutPage() {
                       {/* Top bar with icon & badge */}
                       <div className="flex items-center justify-between mb-5">
                         <div className="w-12 h-12 rounded-xl bg-blue-50 group-hover:bg-[#2158E0] text-[#2158E0] group-hover:text-white flex items-center justify-center transition-colors duration-300 shadow-2xs">
-                          <Icon className="w-6 h-6" />
+                          <Icon className="w-6 h-6" aria-hidden="true" />
                         </div>
-                        <span className="text-[11px] font-semibold text-slate-500 bg-slate-100/80 px-2.5 py-1 rounded-full">
+                        <span className="text-[11px] font-semibold text-[#475569] bg-slate-100 px-2.5 py-1 rounded-full">
                           {pillar.badge}
                         </span>
                       </div>
@@ -480,10 +488,10 @@ export default function AboutPage() {
                   <div>
                     {/* Top Order Badge & Role category */}
                     <div className="flex items-center justify-between mb-6">
-                      <span className="text-[11px] font-bold text-slate-400 font-heading">
+                      <span className="text-[11px] font-bold text-[#64748B] font-heading">
                         0{index + 1}
                       </span>
-                      <span className="text-[11px] font-semibold text-[#2158E0] bg-blue-50 px-3 py-1 rounded-full border border-blue-100/60">
+                      <span className="text-[11px] font-semibold text-[#1D4ED8] bg-blue-50 px-3 py-1 rounded-full border border-blue-100/60">
                         {founder.badge}
                       </span>
                     </div>
@@ -521,12 +529,12 @@ export default function AboutPage() {
                         href={founder.linkedin}
                         target="_blank"
                         rel="noopener noreferrer"
-                        aria-label={`Connect with ${founder.name} on LinkedIn`}
-                        className="w-full sm:w-auto flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50/70 hover:bg-blue-100/70 text-[#2158E0] hover:text-[#1A47B8] border border-blue-200/60 text-xs font-semibold transition-colors duration-200"
+                        aria-label={`Connect on LinkedIn (${founder.name})`}
+                        className="w-full sm:w-auto flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50/70 hover:bg-blue-100/70 text-[#1D4ED8] hover:text-[#1E40AF] border border-blue-200/60 text-xs font-semibold transition-colors duration-200"
                       >
-                        <Linkedin className="w-3.5 h-3.5 text-[#0A66C2] shrink-0" />
+                        <Linkedin className="w-3.5 h-3.5 text-[#0A66C2] shrink-0" aria-hidden="true" />
                         <span>Connect on LinkedIn</span>
-                        <ExternalLink className="w-3 h-3 opacity-60 shrink-0" />
+                        <ExternalLink className="w-3 h-3 opacity-60 shrink-0" aria-hidden="true" />
                       </a>
                     )}
 
@@ -535,12 +543,12 @@ export default function AboutPage() {
                         href={founder.github}
                         target="_blank"
                         rel="noopener noreferrer"
-                        aria-label={`View ${founder.name} GitHub profile`}
+                        aria-label={`View GitHub (${founder.name})`}
                         className="w-full sm:w-auto flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-[#334155] hover:text-[#0F172A] border border-slate-200/90 text-xs font-semibold transition-colors duration-200"
                       >
-                        <Github className="w-3.5 h-3.5 text-slate-800 shrink-0" />
+                        <Github className="w-3.5 h-3.5 text-slate-800 shrink-0" aria-hidden="true" />
                         <span>View GitHub</span>
-                        <ExternalLink className="w-3 h-3 opacity-60 shrink-0" />
+                        <ExternalLink className="w-3 h-3 opacity-60 shrink-0" aria-hidden="true" />
                       </a>
                     )}
                   </div>
@@ -750,9 +758,9 @@ export default function AboutPage() {
             <div className="pt-8 flex flex-col items-center justify-center gap-1.5 text-xs text-[#64748B]">
               <div className="flex items-center gap-2 font-semibold text-[#1E293B]">
                 <Building2 className="w-4 h-4 text-[#2158E0]" />
-                <span>MyZkool Technologies</span>
+                <span>MyZkool</span>
                 <span>&bull;</span>
-                <span>Lucknow, Uttar Pradesh, India</span>
+                <span>Mawai, Ayodhya, Uttar Pradesh, India – 224117</span>
               </div>
               <p className="text-slate-500">
                 One platform for your school&apos;s website, ERP, and parent

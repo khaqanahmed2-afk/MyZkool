@@ -20,11 +20,17 @@ function PageLoading() {
 
 // ─── PUBLIC PAGES (no auth, no Supabase on critical path) ─────────────────────
 
-// Landing Page — critical public surface, code-split for clean chunk
-const LandingPage = lazy(() => import("./pages/LandingPage"));
+// Landing Page — loaded eagerly for instant above-the-fold Hero LCP (no spinner roundtrip)
+import LandingPage from "./pages/LandingPage";
 
 // Dedicated About Us Page
 const AboutPage = lazy(() => import("./pages/AboutPage"));
+
+// Public Legal & Trust Pages
+const PrivacyPolicyPage = lazy(() => import("./pages/legal/PrivacyPolicyPage"));
+const TermsOfServicePage = lazy(() => import("./pages/legal/TermsOfServicePage"));
+const RefundPolicyPage = lazy(() => import("./pages/legal/RefundPolicyPage"));
+const GrievanceRedressalPage = lazy(() => import("./pages/legal/GrievanceRedressalPage"));
 
 // Public auth pages — code-split, AuthProvider loaded lazily with them
 const ParentPayPage = lazy(() => import("./pages/public/ParentPayPage"));
@@ -32,8 +38,8 @@ const ParentPayPage = lazy(() => import("./pages/public/ParentPayPage"));
 // Public School Website — dynamic school portal matching Oakridge reference
 const PublicSchoolWebsite = lazy(() => import("./pages/public/PublicSchoolWebsite"));
 
-// Helper for subdomain routing
-import { getSubdomainFromHost } from "./services/websiteService";
+// Helper for subdomain routing (dependency-free so Supabase stays off critical path)
+import { getSubdomainFromHost } from "./utils/subdomain";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 
 function RootPage() {
@@ -85,6 +91,12 @@ export default function App() {
 
           {/* Dedicated About Us page */}
           <Route path="/about" element={<AboutPage />} />
+
+          {/* Public Legal & Trust pages */}
+          <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+          <Route path="/terms-of-service" element={<TermsOfServicePage />} />
+          <Route path="/refund-policy" element={<RefundPolicyPage />} />
+          <Route path="/grievance-officer" element={<GrievanceRedressalPage />} />
 
           {/* Public School Website direct path routes */}
           <Route

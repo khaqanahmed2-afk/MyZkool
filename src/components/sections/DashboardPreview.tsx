@@ -1,495 +1,325 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import {
-  Users,
+  LayoutDashboard,
   CreditCard,
   CalendarCheck,
   Globe,
-  TrendingUp,
-  MessageSquare,
-  ShieldCheck,
-  CheckCircle2,
-  Bell,
-  ArrowUpRight,
-  ChevronRight,
-  Smartphone,
-  Sparkles,
+  Maximize2,
+  X,
+  ArrowRight,
+  Lock,
 } from "lucide-react";
+import { ASSETS } from "../../assets";
+import { Reveal } from "../common/Reveal";
 
 export interface DashboardPreviewProps {
   onOpenDemo?: () => void;
 }
 
-type TabType = "principal" | "fees" | "attendance" | "website";
+type ShowcaseTabId = "principal" | "fees" | "attendance" | "website";
 
-export const DashboardPreview: React.FC<DashboardPreviewProps> = ({ onOpenDemo }) => {
-  const [activeTab, setActiveTab] = useState<TabType>("principal");
+interface ShowcaseTab {
+  id: ShowcaseTabId;
+  label: string;
+  title: string;
+  routeLabel: string;
+  caption: string;
+  image: string;
+  mobileImage: string;
+  alt: string;
+  icon: React.ElementType;
+}
+
+const SHOWCASE_TABS: ShowcaseTab[] = [
+  {
+    id: "principal",
+    label: "Principal Overview",
+    title: "Unified School Control Panel",
+    routeLabel: "app.myzkool.in/control-panel",
+    caption:
+      "Monitor active student strength, daily attendance status, pending fee totals, and quick actions from a single principal workspace.",
+    image: ASSETS.LANDING.PRINCIPAL_OVERVIEW,
+    mobileImage: ASSETS.LANDING.PRINCIPAL_OVERVIEW_MOBILE,
+    alt: "MyZkool Principal Overview dashboard showing total students, attendance status, pending fees, and quick actions",
+    icon: LayoutDashboard,
+  },
+  {
+    id: "fees",
+    label: "Fee Counter",
+    title: "Fee Management & Collection Ledger",
+    routeLabel: "app.myzkool.in/control-panel/fees",
+    caption:
+      "Track realized collections, outstanding and overdue dues, monthly trends, recent counter receipts, and pending student balances.",
+    image: ASSETS.LANDING.FEE_COUNTER,
+    mobileImage: ASSETS.LANDING.FEE_COUNTER_MOBILE,
+    alt: "MyZkool Fee Management dashboard showing collected fees, outstanding dues, monthly trend, and recent receipts",
+    icon: CreditCard,
+  },
+  {
+    id: "attendance",
+    label: "Smart Roll Call",
+    title: "Daily & QR Attendance Tracking",
+    routeLabel: "app.myzkool.in/control-panel/attendance",
+    caption:
+      "Review class-wise attendance across sections, launch daily roll call or QR ID card scanning, and inspect attendance reports.",
+    image: ASSETS.LANDING.SMART_ROLL_CALL,
+    mobileImage: ASSETS.LANDING.SMART_ROLL_CALL_MOBILE,
+    alt: "MyZkool Attendance Dashboard showing class-wise attendance status and QR scanner launcher",
+    icon: CalendarCheck,
+  },
+  {
+    id: "website",
+    label: "School Website CMS",
+    title: "Built-in School Website Editor",
+    routeLabel: "app.myzkool.in/website-builder",
+    caption:
+      "Edit homepage sections, upload photos, publish notices, and launch your school website without external developers.",
+    image: ASSETS.LANDING.SCHOOL_WEBSITE_CMS,
+    mobileImage: ASSETS.LANDING.SCHOOL_WEBSITE_CMS_MOBILE,
+    alt: "MyZkool Website Content Editor alongside a live published school website preview",
+    icon: Globe,
+  },
+];
+
+export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
+  onOpenDemo,
+}) => {
+  const [activeTabId, setActiveTabId] = useState<ShowcaseTabId>("principal");
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+
+  const activeTab =
+    SHOWCASE_TABS.find((t) => t.id === activeTabId) || SHOWCASE_TABS[0];
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (lightboxOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!lightboxOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [lightboxOpen]);
+
+  const handleTabKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    index: number
+  ) => {
+    let nextIndex = index;
+    if (e.key === "ArrowRight") {
+      nextIndex = (index + 1) % SHOWCASE_TABS.length;
+    } else if (e.key === "ArrowLeft") {
+      nextIndex = (index - 1 + SHOWCASE_TABS.length) % SHOWCASE_TABS.length;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = SHOWCASE_TABS.length - 1;
+    } else {
+      return;
+    }
+
+    e.preventDefault();
+    const nextTab = SHOWCASE_TABS[nextIndex];
+    setActiveTabId(nextTab.id);
+    tabRefs.current[nextIndex]?.focus();
+  };
 
   return (
     <section
-      className="py-16 md:py-24 bg-[#F8FAFC] border-b border-[#E6EAF3] relative overflow-hidden"
-      id="dashboard-preview"
-      aria-label="Product Dashboard Preview"
+      className="py-16 md:py-24 bg-[#F8FAFC] border-b border-[#E2E8F0] scroll-mt-20"
+      id="product-showcase"
+      aria-label="Interactive Product Preview"
     >
-      {/* Background subtle glowing radial gradients */}
-      <div
-        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[400px] rounded-full pointer-events-none blur-3xl opacity-40 -z-10"
-        style={{
-          background: "radial-gradient(circle, rgba(33,88,224,0.12) 0%, transparent 70%)",
-        }}
-        aria-hidden="true"
-      />
-
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Section Header */}
-        <div className="max-w-3xl mx-auto text-center mb-10 sm:mb-14">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50 border border-[#2158E0]/20 text-[#2158E0] text-xs font-bold tracking-widest uppercase mb-3.5">
-            <Sparkles className="w-3.5 h-3.5 text-[#2158E0]" />
-            <span>Interactive Platform Preview</span>
+        <Reveal>
+          <div className="max-w-3xl mx-auto text-center mb-10 sm:mb-12">
+            <div className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-xs font-bold tracking-wider uppercase mb-3.5">
+              Interactive Product Preview
+            </div>
+            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold font-heading text-[#0F172A] tracking-tight leading-tight">
+              Designed for Clarity, Built for Daily School Work
+            </h2>
+            <p className="mt-3.5 text-base sm:text-lg text-[#475569] leading-relaxed max-w-2xl mx-auto">
+              Switch through authentic workspace screens across school
+              administration, fee collection, smart attendance, and website
+              publishing.
+            </p>
           </div>
-          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold font-heading text-[#0F172A] tracking-tight leading-tight">
-            Designed for Instant Clarity, Built for Easy Action
-          </h2>
-          <p className="mt-3.5 text-base sm:text-lg text-[#5B6478] leading-relaxed max-w-2xl mx-auto">
-            Experience how school principals, accountants, and teachers run their daily operations from a single unified workspace.
-          </p>
+        </Reveal>
 
-          {/* Interactive Tab Switcher */}
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-2 p-1.5 bg-white border border-[#E6EAF3] rounded-2xl sm:rounded-full shadow-xs max-w-2xl mx-auto">
-            <button
-              onClick={() => setActiveTab("principal")}
-              className={`flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full transition-all cursor-pointer ${
-                activeTab === "principal"
-                  ? "bg-[#2158E0] text-white shadow-sm shadow-[#2158E0]/30"
-                  : "text-[#5B6478] hover:text-[#0F172A] hover:bg-slate-50"
-              }`}
-            >
-              <Users className="w-4 h-4" />
-              <span>Principal Overview</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("fees")}
-              className={`flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full transition-all cursor-pointer ${
-                activeTab === "fees"
-                  ? "bg-[#2158E0] text-white shadow-sm shadow-[#2158E0]/30"
-                  : "text-[#5B6478] hover:text-[#0F172A] hover:bg-slate-50"
-              }`}
-            >
-              <CreditCard className="w-4 h-4" />
-              <span>Fee Counter</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("attendance")}
-              className={`flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full transition-all cursor-pointer ${
-                activeTab === "attendance"
-                  ? "bg-[#2158E0] text-white shadow-sm shadow-[#2158E0]/30"
-                  : "text-[#5B6478] hover:text-[#0F172A] hover:bg-slate-50"
-              }`}
-            >
-              <CalendarCheck className="w-4 h-4" />
-              <span>Smart Roll Call</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("website")}
-              className={`flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full transition-all cursor-pointer ${
-                activeTab === "website"
-                  ? "bg-[#2158E0] text-white shadow-sm shadow-[#2158E0]/30"
-                  : "text-[#5B6478] hover:text-[#0F172A] hover:bg-slate-50"
-              }`}
-            >
-              <Globe className="w-4 h-4" />
-              <span>School Website CMS</span>
-            </button>
-          </div>
+        {/* Accessible Tab List */}
+        <div
+          role="tablist"
+          aria-label="MyZkool product screens"
+          className="mb-8 flex flex-wrap items-center justify-center gap-2 p-1.5 bg-white border border-[#E2E8F0] rounded-2xl sm:rounded-full shadow-2xs max-w-3xl mx-auto"
+        >
+          {SHOWCASE_TABS.map((tab, index) => {
+            const Icon = tab.icon;
+            const isSelected = tab.id === activeTabId;
+            return (
+              <button
+                key={tab.id}
+                ref={(el) => {
+                  tabRefs.current[index] = el;
+                }}
+                id={`showcase-tab-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                aria-controls={`showcase-panel-${tab.id}`}
+                tabIndex={isSelected ? 0 : -1}
+                onClick={() => setActiveTabId(tab.id)}
+                onKeyDown={(e) => handleTabKeyDown(e, index)}
+                className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${
+                  isSelected
+                    ? "bg-[#2563EB] text-white shadow-xs"
+                    : "text-[#475569] hover:text-[#0F172A] hover:bg-[#F8FAFC]"
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Browser Chrome Shell */}
-        <div className="bg-white rounded-2xl sm:rounded-3xl border border-[#CBD5E1] shadow-xl overflow-hidden transition-all duration-300">
-          {/* Top Window Bar */}
-          <div className="bg-[#0F172A] text-white px-4 sm:px-6 py-3.5 flex items-center justify-between border-b border-slate-800">
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-rose-500 inline-block" />
-              <span className="w-3 h-3 rounded-full bg-amber-500 inline-block" />
-              <span className="w-3 h-3 rounded-full bg-emerald-500 inline-block" />
-              <span className="hidden sm:inline-block ml-3 text-xs font-mono text-slate-400">
-                app.myzkool.in / control-panel
-              </span>
+        {/* Browser-Framed Interactive Image Showcase */}
+        <div className="max-w-5xl mx-auto bg-white rounded-2xl sm:rounded-3xl border border-[#E2E8F0] shadow-xl shadow-slate-900/5 overflow-hidden">
+          {/* Top Chrome Bar */}
+          <div className="px-4 sm:px-6 py-3 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5" aria-hidden="true">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#FCA5A5]" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[#FCD34D]" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[#86EFAC]" />
             </div>
-
-            <div className="flex items-center gap-3">
-              <div className="hidden md:flex items-center gap-2 px-3 py-1 bg-slate-800/80 rounded-full text-[11px] text-slate-300">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>Connected: St. Mary Public School, Lucknow</span>
-              </div>
-              <span className="text-xs bg-[#2158E0] text-white px-2.5 py-1 rounded-full font-semibold">
-                Live Data
-              </span>
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-white border border-[#E2E8F0] text-[11px] font-medium text-[#64748B]">
+              <Lock className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+              <span>{activeTab.routeLabel}</span>
             </div>
+            <span className="hidden sm:inline-flex text-[11px] font-bold text-[#2563EB] bg-[#EFF6FF] border border-[#BFDBFE] px-2.5 py-0.5 rounded-full">
+              Implemented Interface
+            </span>
           </div>
 
-          {/* Interactive Screen Content */}
-          <div className="p-4 sm:p-6 lg:p-8 bg-[#FAFBFD] min-h-[460px]">
-            {/* TAB 1: PRINCIPAL OVERVIEW */}
-            {activeTab === "principal" && (
-              <div className="space-y-6 animate-in fade-in duration-300">
-                {/* 4 Core Metric Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-semibold text-[#64748B] uppercase tracking-wide">
-                        Active Students
-                      </span>
-                      <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#2158E0] flex items-center justify-center">
-                        <Users className="w-4 h-4" />
-                      </div>
-                    </div>
-                    <div className="text-2xl sm:text-3xl font-extrabold font-heading text-[#0F172A]">
-                      1,248
-                    </div>
-                    <div className="mt-2 text-xs text-emerald-700 font-semibold flex items-center gap-1">
-                      <TrendingUp className="w-3.5 h-3.5" />
-                      <span>+38 new admissions this month</span>
-                    </div>
-                  </div>
+          {SHOWCASE_TABS.map((tab) => {
+            const isTabActive = tab.id === activeTabId;
+            return (
+              <div
+                key={tab.id}
+                id={`showcase-panel-${tab.id}`}
+                role="tabpanel"
+                aria-labelledby={`showcase-tab-${tab.id}`}
+                hidden={!isTabActive}
+                className={isTabActive ? "block" : "hidden"}
+              >
+                <div className="relative aspect-video w-full bg-[#F1F5F9] overflow-hidden">
+                  {isTabActive && (
+                    <img
+                      src={tab.image}
+                      srcSet={`${tab.mobileImage} 640w, ${tab.image} 1024w`}
+                      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 92vw, 1024px"
+                      alt={tab.alt}
+                      width={1024}
+                      height={576}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover object-top block"
+                    />
+                  )}
 
-                  <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-semibold text-[#64748B] uppercase tracking-wide">
-                        Today's Attendance
-                      </span>
-                      <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                        <CalendarCheck className="w-4 h-4" />
-                      </div>
-                    </div>
-                    <div className="text-2xl sm:text-3xl font-extrabold font-heading text-[#0F172A]">
-                      95.4%
-                    </div>
-                    <div className="mt-2 text-xs text-slate-500 font-medium">
-                      1,191 present, 57 absent (notified)
-                    </div>
-                  </div>
-
-                  <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-semibold text-[#64748B] uppercase tracking-wide">
-                        Fee Realization
-                      </span>
-                      <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                        <CreditCard className="w-4 h-4" />
-                      </div>
-                    </div>
-                    <div className="text-2xl sm:text-3xl font-extrabold font-heading text-[#0F172A]">
-                      ₹18,42,500
-                    </div>
-                    <div className="mt-2 text-xs text-emerald-700 font-semibold flex items-center gap-1">
-                      <span>92% collected of monthly target</span>
-                    </div>
-                  </div>
-
-                  <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-semibold text-[#64748B] uppercase tracking-wide">
-                        WhatsApp Notices
-                      </span>
-                      <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                        <MessageSquare className="w-4 h-4" />
-                      </div>
-                    </div>
-                    <div className="text-2xl sm:text-3xl font-extrabold font-heading text-[#0F172A]">
-                      412 Sent
-                    </div>
-                    <div className="mt-2 text-xs text-emerald-700 font-semibold flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>98.8% instant read rate</span>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxOpen(true)}
+                    aria-label={`Enlarge ${tab.label} screenshot`}
+                    className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F172A]/85 hover:bg-[#0F172A] text-white text-xs font-semibold shadow-sm backdrop-blur-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-colors cursor-pointer"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Enlarge</span>
+                  </button>
                 </div>
 
-                {/* Sub-grid: Recent Actions & Live Alerts */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                  {/* Left: Quick Actions & Operational Pipeline */}
-                  <div className="lg:col-span-7 bg-white rounded-xl border border-[#E2E8F0] p-5 shadow-xs">
-                    <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
-                      <h4 className="text-sm font-bold text-[#0F172A]">
-                        Class-wise Attendance & Collection Pulse
-                      </h4>
-                      <span className="text-xs text-[#2158E0] font-semibold">Morning Session</span>
-                    </div>
-                    <div className="space-y-3">
-                      {[
-                        { grade: "Class 10A", total: 42, present: 41, fees: "98% Cleared", badge: "bg-emerald-50 text-emerald-700" },
-                        { grade: "Class 8B", total: 38, present: 36, fees: "92% Cleared", badge: "bg-blue-50 text-blue-700" },
-                        { grade: "Class 5A", total: 40, present: 39, fees: "95% Cleared", badge: "bg-emerald-50 text-emerald-700" },
-                        { grade: "Class 1C", total: 35, present: 33, fees: "88% Cleared", badge: "bg-amber-50 text-amber-700" },
-                      ].map((item) => (
-                        <div
-                          key={item.grade}
-                          className="flex items-center justify-between p-3 rounded-lg bg-slate-50 border border-slate-100 hover:bg-blue-50/40 transition-colors"
-                        >
-                          <div className="flex items-center gap-3">
-                            <span className="font-bold text-xs text-[#0F172A]">{item.grade}</span>
-                            <span className="text-xs text-slate-500">
-                              {item.present}/{item.total} Present
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${item.badge}`}>
-                              {item.fees}
-                            </span>
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                <div className="px-5 py-4 sm:px-7 sm:py-5 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold font-heading text-[#0F172A]">
+                      {tab.title}
+                    </h3>
+                    <p className="text-xs sm:text-sm text-[#475569] mt-0.5">
+                      {tab.caption}
+                    </p>
                   </div>
-
-                  {/* Right: Automated WhatsApp Broadcast Queue */}
-                  <div className="lg:col-span-5 bg-white rounded-xl border border-[#E2E8F0] p-5 shadow-xs flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
-                        <div className="flex items-center gap-2">
-                          <MessageSquare className="w-4 h-4 text-emerald-600" />
-                          <h4 className="text-sm font-bold text-[#0F172A]">WhatsApp Dispatches</h4>
-                        </div>
-                        <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full">
-                          Automated
-                        </span>
-                      </div>
-                      <div className="space-y-3">
-                        <div className="p-3 rounded-lg bg-emerald-50/60 border border-emerald-100 text-xs">
-                          <p className="font-bold text-[#0F172A] mb-1">
-                            Daily Absence Notifications (57 Parents)
-                          </p>
-                          <p className="text-slate-600 leading-relaxed">
-                            Dispatched at 08:35 AM with student roll number and helpline callback number.
-                          </p>
-                        </div>
-                        <div className="p-3 rounded-lg bg-blue-50/60 border border-blue-100 text-xs">
-                          <p className="font-bold text-[#0F172A] mb-1">
-                            Term 2 Fee Receipts (184 Parents)
-                          </p>
-                          <p className="text-slate-600 leading-relaxed">
-                            Delivered with instant downloadable PDF receipt and school official stamp.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                      <span>Zero SMS gateway recharges</span>
-                      <span className="font-bold text-[#2158E0]">100% WhatsApp</span>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxOpen(true)}
+                    className="text-xs font-semibold text-[#1D4ED8] hover:underline self-start sm:self-center shrink-0 cursor-pointer"
+                  >
+                    Inspect Full Screen &rarr;
+                  </button>
                 </div>
               </div>
-            )}
-
-            {/* TAB 2: FEE COUNTER */}
-            {activeTab === "fees" && (
-              <div className="space-y-6 animate-in fade-in duration-300">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-xl">
-                    <span className="text-xs font-semibold text-emerald-800">Total Collected Today</span>
-                    <div className="text-2xl font-bold font-heading text-emerald-900 mt-1">₹84,200</div>
-                    <span className="text-[11px] text-emerald-700">18 Cash, 14 Online UPI payments</span>
-                  </div>
-                  <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl">
-                    <span className="text-xs font-semibold text-amber-800">Outstanding Overdue Fees</span>
-                    <div className="text-2xl font-bold font-heading text-amber-900 mt-1">₹1,42,000</div>
-                    <span className="text-[11px] text-amber-700">62 Students with pending installments</span>
-                  </div>
-                  <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl">
-                    <span className="text-xs font-semibold text-blue-800">Automated Reminders</span>
-                    <div className="text-2xl font-bold font-heading text-blue-900 mt-1">Ready to Send</div>
-                    <span className="text-[11px] text-blue-700">Scheduled for parents on WhatsApp</span>
-                  </div>
-                </div>
-
-                {/* Live Transactions Table */}
-                <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#0F172A] uppercase">Recent Fee Receipts</span>
-                    <span className="text-xs text-slate-500">Auto generated PDF with QR verification</span>
-                  </div>
-                  <div className="divide-y divide-slate-100 text-xs">
-                    {[
-                      { no: "REC-2026-0841", student: "Mohammad Zaid", class: "Class 10A", head: "Tuition + Computer Fee", amt: "₹5,400", mode: "Online UPI", date: "Today, 10:22 AM" },
-                      { no: "REC-2026-0840", student: "Ananya Sharma", class: "Class 6B", head: "Quarterly Tuition", amt: "₹4,200", mode: "Cash Counter", date: "Today, 09:50 AM" },
-                      { no: "REC-2026-0839", student: "Arjun Verma", class: "Class 8A", head: "Transport + Tuition", amt: "₹6,800", mode: "Online UPI", date: "Today, 09:15 AM" },
-                      { no: "REC-2026-0838", student: "Fatima Khan", class: "Class 2C", head: "Quarterly Tuition", amt: "₹3,900", mode: "Bank Transfer", date: "Yesterday" },
-                    ].map((tx) => (
-                      <div key={tx.no} className="px-4 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 hover:bg-slate-50/70">
-                        <div>
-                          <div className="font-bold text-[#0F172A] flex items-center gap-2">
-                            <span>{tx.student}</span>
-                            <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-mono">
-                              {tx.no}
-                            </span>
-                          </div>
-                          <div className="text-slate-500 text-[11px]">
-                            {tx.class} • {tx.head}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className="font-bold text-[#0F172A]">{tx.amt}</span>
-                          <span className="text-[10px] bg-blue-50 text-[#2158E0] px-2 py-0.5 rounded-full font-semibold">
-                            {tx.mode}
-                          </span>
-                          <span className="text-[10px] text-slate-400">{tx.date}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 3: SMART ROLL CALL */}
-            {activeTab === "attendance" && (
-              <div className="space-y-6 animate-in fade-in duration-300">
-                <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 sm:p-5 shadow-xs">
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                    <div>
-                      <h4 className="text-sm font-bold text-[#0F172A]">Class 8-A Morning Roll Call</h4>
-                      <p className="text-xs text-slate-500">Teacher: Mrs. S. Banerjee • Date: Today</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full font-bold">
-                        30 Present
-                      </span>
-                      <span className="text-xs bg-rose-100 text-rose-800 px-3 py-1 rounded-full font-bold">
-                        2 Absent
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Student Roll Call Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-4">
-                    {[
-                      { roll: "01", name: "Aarav Gupta", present: true },
-                      { roll: "02", name: "Bushra Siddiqui", present: true },
-                      { roll: "03", name: "Divyansh Singh", present: false },
-                      { roll: "04", name: "Farhan Ali", present: true },
-                      { roll: "05", name: "Gauri Mishra", present: true },
-                      { roll: "06", name: "Harsh Vardhan", present: true },
-                      { roll: "07", name: "Ishaan Pandey", present: false },
-                      { roll: "08", name: "Javeria Noor", present: true },
-                    ].map((s) => (
-                      <div
-                        key={s.roll}
-                        className={`p-3 rounded-xl border flex items-center justify-between ${
-                          s.present
-                            ? "bg-white border-slate-200"
-                            : "bg-rose-50/70 border-rose-200"
-                        }`}
-                      >
-                        <div>
-                          <span className="text-[10px] font-mono font-bold text-slate-400">
-                            #{s.roll}
-                          </span>
-                          <p className="text-xs font-bold text-[#0F172A] truncate max-w-[110px]">
-                            {s.name}
-                          </p>
-                        </div>
-                        <span
-                          className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
-                            s.present
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-rose-500 text-white shadow-xs"
-                          }`}
-                        >
-                          {s.present ? "P" : "A"}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="mt-5 p-3 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 text-[#2158E0] font-semibold">
-                      <Bell className="w-4 h-4 shrink-0" />
-                      <span>WhatsApp alert sent to Divyansh and Ishaan's parents automatically</span>
-                    </div>
-                    <span className="text-slate-500 hidden sm:inline">Delivered in 42 seconds</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 4: SCHOOL WEBSITE CMS */}
-            {activeTab === "website" && (
-              <div className="space-y-6 animate-in fade-in duration-300">
-                <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
-                  {/* Website Browser Header */}
-                  <div className="bg-slate-100 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <Globe className="w-3.5 h-3.5 text-[#2158E0]" />
-                      <span className="font-semibold text-slate-700">stmarylucknow.myzkool.in</span>
-                      <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full">
-                        Published
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-slate-500">Custom Domain Ready</span>
-                  </div>
-
-                  {/* School Website Preview Mockup */}
-                  <div className="p-4 sm:p-6 bg-slate-50 space-y-4">
-                    {/* Hero Banner */}
-                    <div className="bg-gradient-to-r from-[#2158E0] to-[#1A47B8] text-white p-6 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                      <div>
-                        <span className="text-xs bg-white/20 text-white font-semibold px-2.5 py-1 rounded-full">
-                          Admissions Open 2026-2027
-                        </span>
-                        <h3 className="text-xl sm:text-2xl font-bold font-heading mt-2">
-                          St. Mary Public School, Lucknow
-                        </h3>
-                        <p className="text-xs sm:text-sm text-blue-100 mt-1">
-                          CBSE Affiliated • Nursery to Class 12 • Excellence in Holistic Learning
-                        </p>
-                      </div>
-                      <button
-                        onClick={onOpenDemo}
-                        className="px-4 py-2 text-xs font-bold bg-white text-[#2158E0] rounded-full shadow-sm hover:bg-blue-50 transition"
-                      >
-                        Apply Online
-                      </button>
-                    </div>
-
-                    {/* Quick Tiles */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      {[
-                        { title: "Principal's Desk", count: "Read Message" },
-                        { title: "Mandatory Disclosures", count: "CBSE Compliance" },
-                        { title: "Photo & Sports Gallery", count: "14 Albums" },
-                        { title: "Online Fee Portal", count: "Parent Login" },
-                      ].map((card) => (
-                        <div key={card.title} className="p-3 bg-white border border-slate-200 rounded-xl text-center">
-                          <p className="text-xs font-bold text-[#0F172A]">{card.title}</p>
-                          <p className="text-[10px] text-slate-500 mt-0.5">{card.count}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
+            );
+          })}
         </div>
 
-        {/* Bottom CTA Bar */}
-        <div className="mt-8 text-center">
+        {/* Walkthrough CTA */}
+        <div className="mt-8 text-center flex flex-col sm:flex-row items-center justify-center gap-3">
           <button
+            type="button"
             onClick={onOpenDemo}
-            className="inline-flex items-center gap-2 px-6 py-3 text-sm font-bold text-white bg-[#2158E0] hover:bg-[#1A47B8] rounded-full shadow-md shadow-[#2158E0]/25 transition cursor-pointer"
+            className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl shadow-sm shadow-[#2563EB]/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] transition-colors cursor-pointer"
           >
-            <span>See a Live Walkthrough of Your School Dashboard</span>
-            <ChevronRight className="w-4 h-4" />
+            <span>Book a Live Product Walkthrough</span>
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
+
+      {/* Accessible Full-Size Screenshot Lightbox */}
+      <dialog
+        ref={dialogRef}
+        aria-labelledby="lightbox-title"
+        onCancel={(e) => {
+          e.preventDefault();
+          setLightboxOpen(false);
+        }}
+        onClick={(e) => {
+          if (e.target === dialogRef.current) setLightboxOpen(false);
+        }}
+        className="fixed inset-0 z-50 m-0 p-4 sm:p-6 w-full h-full max-w-none max-h-none border-0 bg-slate-950/80 backdrop-blur-xs open:flex items-center justify-center backdrop:bg-transparent"
+      >
+        <div
+          className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-5xl w-full overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="px-5 py-3.5 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between gap-4">
+            <h3
+              id="lightbox-title"
+              className="text-sm sm:text-base font-bold font-heading text-[#0F172A]"
+            >
+              {activeTab.label}: {activeTab.title}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(false)}
+              aria-label="Close screenshot preview"
+              className="p-2 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#E2E8F0]/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="bg-[#F1F5F9]">
+            <img
+              src={activeTab.image}
+              alt={activeTab.alt}
+              width={1024}
+              height={576}
+              className="w-full h-auto max-h-[80vh] object-contain block mx-auto"
+            />
+          </div>
+        </div>
+      </dialog>
     </section>
   );
 };
 
 export default DashboardPreview;
-

@@ -1,47 +1,61 @@
 import React from "react";
-import { Sparkles } from "lucide-react";
 import { ROADMAP_ITEMS } from "../../data/landingData";
+import { Reveal } from "../common/Reveal";
 
 export const Roadmap: React.FC = () => {
   return (
-    <section className="py-20 bg-white border-b border-[#E6EAF3]" id="roadmap">
+    <section
+      className="py-16 md:py-20 bg-white border-b border-[#E2E8F0] scroll-mt-20"
+      id="roadmap"
+      aria-label="Planned Capabilities and Product Roadmap"
+    >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="max-w-3xl mx-auto text-center mb-14">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-purple-50 border border-purple-100 text-purple-700 text-xs font-bold tracking-wide uppercase mb-3">
-            <Sparkles className="w-3.5 h-3.5 text-purple-600" />
-            <span>On the roadmap</span>
+        <Reveal>
+          <div className="max-w-3xl mx-auto text-center mb-12">
+            <div className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-slate-100 border border-[#E2E8F0] text-[#475569] text-xs font-bold tracking-wider uppercase mb-3.5">
+              Product Roadmap
+            </div>
+            <h2 className="text-3xl sm:text-4xl font-bold font-heading text-[#0F172A] tracking-tight">
+              Upcoming Capabilities &amp; Staged Rollouts
+            </h2>
+            <p className="mt-3 text-base text-[#475569]">
+              To maintain complete transparency, these modules are separated
+              from capabilities already live in your MyZkool admin workspace.
+            </p>
           </div>
-          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold font-heading text-[#141A2E] tracking-tight">
-            More Magic On the Way
-          </h2>
-          <p className="mt-4 text-base sm:text-lg text-[#5B6478]">
-            We continuously ship high-impact features built directly from principal and teacher feedback.
-          </p>
-        </div>
+        </Reveal>
 
-        {/* Roadmap Chips Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {ROADMAP_ITEMS.map((item) => {
             const Icon = item.icon;
+            const isRollout = item.stage === "In Staged Rollout";
             return (
               <div
                 key={item.title}
-                className="p-4 sm:p-5 rounded-2xl bg-[#F8FAFC] border border-[#E6EAF3] hover:border-[#2158E0]/30 hover:bg-white hover:shadow-sm transition group relative overflow-hidden"
+                className="p-5 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col justify-between"
               >
-                <div className="flex items-start justify-between gap-2 mb-2">
-                  <div className="w-9 h-9 rounded-xl bg-white border border-[#E6EAF3] flex items-center justify-center text-[#2158E0] group-hover:scale-105 transition-transform shadow-xs">
-                    <Icon className="w-4 h-4" />
+                <div>
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="w-9 h-9 rounded-xl bg-white border border-[#E2E8F0] flex items-center justify-center text-[#2563EB]">
+                      <Icon className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                    <span
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        isRollout
+                          ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                          : "bg-white text-[#475569] border-[#E2E8F0]"
+                      }`}
+                    >
+                      {item.stage}
+                    </span>
                   </div>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-blue-50 text-[#2158E0] border border-blue-200">
-                    Coming Soon
-                  </span>
+                  <h3 className="text-base font-bold font-heading text-[#0F172A] mb-1">
+                    {item.title}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[#475569] leading-relaxed">
+                    {item.desc}
+                  </p>
                 </div>
-                <h3 className="text-base font-bold font-heading text-[#141A2E] mb-1 group-hover:text-[#2158E0] transition-colors">
-                  {item.title}
-                </h3>
-                <p className="text-xs text-[#5B6478] leading-relaxed">
-                  {item.desc}
-                </p>
               </div>
             );
           })}

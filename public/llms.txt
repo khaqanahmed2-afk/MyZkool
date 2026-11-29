@@ -1,0 +1,34 @@
+# MyZkool
+
+> Cloud-based school website builder and school management ERP platform built for Indian K-12 schools (CBSE, ICSE/ISC, and State Boards). Owned and operated by Zuber Ahmad, a Udyam-registered sole proprietorship headquartered at Mawai, Ayodhya, Uttar Pradesh, India - 224117.
+
+## Core Implemented Capabilities
+
+- [Student Management](https://myzkool.in/#students-admissions): Centralized student directory, individual student profiles, bulk Excel import/export, promotion workflows, and printable QR-coded student ID cards.
+- [Online Admissions](https://myzkool.in/#students-admissions): Nine-step admission wizard with custom manual or gap-free sequential admission numbering and document tracking.
+- [Attendance Management](https://myzkool.in/#attendance-management): Daily class and section roll call, QR ID card attendance scanning, historical logs, and attendance reports.
+- [Fee Management](https://myzkool.in/#fee-management): Fee heads and recurring structures, bulk invoice generation, counter collections, concession rules, late fee rules, Day Close reconciliation, overdue alerts, and Razorpay payment links (UPI, Debit/Credit Cards, NetBanking).
+- [Transport Management](https://myzkool.in/#transport-management): Vehicle inventory, transport routes, fee zones, fleet staff management, and bulk transport assignment/renewals (included in the Pro plan).
+- [School Website Builder](https://myzkool.in/#website-builder): Integrated CMS, themes and layout editor, pages management, media library, news and notices, admission enquiry inbox, SEO metadata settings, and school subdomain or custom domain publishing.
+- [Communication and Reminders](https://myzkool.in/#transport-management): Direct WhatsApp fee reminders, attendance updates, and school notices for parents without requiring a separate parent mobile app login.
+- [Staff Management and Role Access](https://myzkool.in/#features): Role-based access control for School Administrators, Principals, Teachers, Accountants, and Office Clerks.
+- [Examination Management](https://myzkool.in/#academics): Examination scheduling, subject-wise marks entry, results compilation, and report cards (in staged rollout).
+
+## Public Pages and Documentation
+
+- [Homepage](https://myzkool.in/): Full overview of the MyZkool School Website Builder and Cloud ERP.
+- [About MyZkool](https://myzkool.in/about): Company mission, educational stakeholder pillars, and leadership team.
+- [Interactive Product Preview](https://myzkool.in/#product-showcase): Product screenshots across Principal Overview, Fee Counter, Smart Roll Call, and School Website CMS.
+- [Pricing and Plan Comparison](https://myzkool.in/#pricing): Basic (INR 999/month, up to 800 students), Pro (INR 1,799/month, up to 1,800 students), and Custom (1,800+ students). All plans exclude 18% GST, include a 14-day free trial, and offer 5% off on 6-month billing or 10% off on 12-month billing.
+- [Frequently Asked Questions](https://myzkool.in/#faq): Answers on school onboarding, Razorpay settlement, WhatsApp notifications, and student data privacy.
+- [Contact and Demo Requests](https://myzkool.in/#contact): Demo booking and sales inquiries (Working hours: Saturday to Thursday, 10 AM-6 PM IST; Weekly holiday: Friday).
+- [School Registration](https://myzkool.in/register): Guided onboarding signup for Indian schools.
+- [School Portal Sign In](https://myzkool.in/login): Authentication portal for authorized school administrators and staff.
+
+## Legal, Security and Compliance
+
+- [Privacy Policy](https://myzkool.in/privacy-policy): Data handling, children's privacy, multi-tenant isolation, Aadhaar storage (last four digits only), daily backups, and 60-calendar-day post-expiry retention.
+- [Terms of Service](https://myzkool.in/terms-of-service): Service scope, school data ownership, institutional responsibilities, and governing terms.
+- [Refund and Cancellation Policy](https://myzkool.in/refund-policy): Seven-calendar-day refund eligibility window and 7-10 business day processing timeline.
+- [Grievance Redressal](https://myzkool.in/grievance-officer): Contact details for Grievance Officer Zuber Ahmad (`myzkool.official@gmail.com`, `+91 9555954854`, 48-hour acknowledgement, 15-calendar-day resolution target).
+- [XML Sitemap](https://myzkool.in/sitemap.xml): Public indexable URLs for MyZkool.

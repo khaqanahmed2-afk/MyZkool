@@ -1298,7 +1298,7 @@ export default function SchoolProfile({ forceNewSchool = false }: { forceNewScho
             <p className="text-xs text-[#5B6478]">
               Switching from offline registers or legacy software?{" "}
               <a
-                href="mailto:support@myzkool.com?subject=Migration%20Assistance%20Request"
+                href="mailto:myzkool.official@gmail.com?subject=Migration%20Assistance%20Request"
                 className="inline-flex items-center gap-1 text-[#2158E0] hover:underline font-medium"
               >
                 <LifeBuoy className="w-3.5 h-3.5" />

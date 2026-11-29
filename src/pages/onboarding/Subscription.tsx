@@ -60,6 +60,7 @@ export default function Subscription() {
 
   // UI State
   const [paymentMode, setPaymentMode] = useState<"pay_now" | "free_trial">("pay_now");
+  const [acceptedTerms, setAcceptedTerms] = useState<boolean>(false);
   const [isPayingRazorpay, setIsPayingRazorpay] = useState<boolean>(false);
   const [verifiedPaymentInfo, setVerifiedPaymentInfo] = useState<{
     orderId: string;
@@ -227,6 +228,28 @@ export default function Subscription() {
       return;
     }
 
+    if (!acceptedTerms) {
+      setErrorMessage(
+        "Please review and accept the Terms of Service and Refund & Cancellation Policy before proceeding to payment."
+      );
+      return;
+    }
+
+    const acceptedAt = new Date().toISOString();
+    try {
+      localStorage.setItem(
+        `myzkool_terms_acceptance_${school.id}`,
+        JSON.stringify({
+          accepted: true,
+          acceptedAt,
+          policyEffectiveDate: "2026-11-29",
+          planSlug: selectedPlanSlug,
+          billingCycle,
+          paymentMode: "pay_now",
+        })
+      );
+    } catch {}
+
     setIsPayingRazorpay(true);
     setErrorMessage(null);
 
@@ -256,7 +279,7 @@ export default function Subscription() {
               planSlug: selectedPlanSlug,
               billingCycle,
               startTrial: false, // Paid activation!
-              notes: `Razorpay verified: ${paymentData.razorpay_payment_id}`,
+              notes: `Razorpay verified: ${paymentData.razorpay_payment_id} | Terms accepted: ${acceptedAt}`,
               preserveAdminSession: isNewSchoolMode,
             });
           } catch (cacheErr) {
@@ -306,11 +329,33 @@ export default function Subscription() {
       return;
     }
 
+    if (!acceptedTerms) {
+      setErrorMessage(
+        "Please accept the Terms of Service, Privacy Policy, and Refund & Cancellation Policy to continue."
+      );
+      return;
+    }
+
     // If user chose to pay now with Razorpay and not a custom quote
     if (paymentMode === "pay_now" && !pricingCalculation?.isCustomQuote) {
       await handleRazorpaySubscriptionPay();
       return;
     }
+
+    const acceptedAt = new Date().toISOString();
+    try {
+      localStorage.setItem(
+        `myzkool_terms_acceptance_${school.id}`,
+        JSON.stringify({
+          accepted: true,
+          acceptedAt,
+          policyEffectiveDate: "2026-11-29",
+          planSlug: selectedPlanSlug,
+          billingCycle,
+          paymentMode: "free_trial",
+        })
+      );
+    } catch {}
 
     setIsSubmitting(true);
     setErrorMessage(null);
@@ -322,7 +367,7 @@ export default function Subscription() {
         planSlug: selectedPlanSlug,
         billingCycle,
         startTrial: true,
-        notes: `Configured during Onboarding Step 4 by ${user.email}`,
+        notes: `Configured during Onboarding Step 4 by ${user.email} | Terms accepted: ${acceptedAt}`,
         preserveAdminSession: isNewSchoolMode,
       });
 
@@ -969,6 +1014,56 @@ export default function Subscription() {
             )}
           </div>
         )}
+
+        {/* Required Terms & Refund Acceptance before Checkout / Trial Activation */}
+        <div className="rounded-xl border border-[#E6EAF3] bg-white p-4 shadow-2xs">
+          <div className="flex items-start gap-2.5">
+            <input
+              id="subscription-accept-terms"
+              type="checkbox"
+              required
+              checked={acceptedTerms}
+              onChange={(e) => {
+                setAcceptedTerms(e.target.checked);
+                if (e.target.checked) setErrorMessage(null);
+              }}
+              className="w-4 h-4 mt-0.5 rounded border-slate-300 text-[#2158E0] focus:ring-[#2158E0] cursor-pointer"
+            />
+            <label
+              htmlFor="subscription-accept-terms"
+              className="text-xs text-[#475569] leading-relaxed cursor-pointer"
+            >
+              I confirm that I am an authorised representative of this institution and accept the{" "}
+              <Link
+                to="/terms-of-service"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#2158E0] font-semibold hover:underline"
+              >
+                Terms of Service
+              </Link>
+              ,{" "}
+              <Link
+                to="/refund-policy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#2158E0] font-semibold hover:underline"
+              >
+                Refund &amp; Cancellation Policy
+              </Link>{" "}
+              (including the 7-calendar-day initial refund window), and{" "}
+              <Link
+                to="/privacy-policy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#2158E0] font-semibold hover:underline"
+              >
+                Privacy Policy
+              </Link>
+              .
+            </label>
+          </div>
+        </div>
 
         {/* Bottom Actions Bar */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3">

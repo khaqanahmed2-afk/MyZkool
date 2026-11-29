@@ -5,6 +5,7 @@ export interface MyZkoolLogoProps {
   className?: string;
   showText?: boolean;
   textColor?: "dark" | "light";
+  textClassName?: string;
 }
 
 export const MyZkoolLogo: React.FC<MyZkoolLogoProps> = ({
@@ -12,6 +13,7 @@ export const MyZkoolLogo: React.FC<MyZkoolLogoProps> = ({
   className = "",
   showText = true,
   textColor = "dark",
+  textClassName = "text-2xl",
 }) => {
   return (
     <div className={`inline-flex items-center gap-2.5 ${className}`}>
@@ -23,7 +25,9 @@ export const MyZkoolLogo: React.FC<MyZkoolLogoProps> = ({
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         className="shrink-0 transition-transform duration-200 group-hover:scale-105"
-        aria-label="MyZkool Logo"
+        role={showText ? undefined : "img"}
+        aria-label={showText ? undefined : "MyZkool Logo"}
+        aria-hidden={showText ? "true" : undefined}
       >
         <circle cx="256" cy="256" r="236" fill="#1E5AF6" />
         <path
@@ -37,8 +41,10 @@ export const MyZkoolLogo: React.FC<MyZkoolLogoProps> = ({
       </svg>
 
       {showText && (
-        <span className="font-heading text-2xl font-bold tracking-tight select-none">
-          <span className={textColor === "light" ? "text-white" : "text-[#141A2E]"}>
+        <span
+          className={`font-heading font-bold tracking-tight select-none leading-none ${textClassName}`}
+        >
+          <span className={textColor === "light" ? "text-white" : "text-[#081B45]"}>
             My
           </span>
           <span className="text-[#1E5AF6]">Zkool</span>

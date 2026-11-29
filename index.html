@@ -4,31 +4,36 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MyZkool, School Website Builder and Management ERP with WhatsApp</title>
+  <title>MyZkool | School Website Builder and Management ERP for Indian Schools</title>
   <meta name="description"
-    content="One unified platform for school websites, fee collections, attendance, report cards, and automated WhatsApp parent notifications. Designed for Indian K12 schools with zero IT team required." />
+    content="One unified platform for school websites, admissions, fee collection, attendance, and parent reminders. Designed for Indian K-12 schools with no IT team required." />
   <meta name="keywords"
     content="MyZkool, School Management Software, School ERP Software in India, School Management System, School Website Builder, School Fee Management Software, Student Management System, School Attendance Management, School ERP for Indian Schools" />
   <meta name="theme-color" content="#2158E0" />
   <link rel="canonical" href="https://myzkool.in/" />
-  <meta property="og:title" content="MyZkool, School Website Builder and ERP with WhatsApp" />
+  <link rel="preload" as="image" type="image/avif" href="/assets/landing/myzkool-hero.avif" imageSrcSet="/assets/landing/myzkool-hero-480w.avif 480w, /assets/landing/myzkool-hero-720w.avif 720w, /assets/landing/myzkool-hero.avif 1024w" imageSizes="(max-width: 640px) 92vw, (max-width: 1024px) 90vw, 720px" fetchpriority="high" />
+  <meta property="og:title" content="MyZkool | School Website Builder and Management ERP" />
   <meta property="og:description"
-    content="One unified platform for school websites, fee collections, attendance, and automated WhatsApp parent notifications. Zero IT team required." />
+    content="One unified platform for school websites, admissions, fee collection, attendance, and parent reminders for Indian schools." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://myzkool.in/" />
   <meta property="og:locale" content="en_IN" />
   <meta property="og:site_name" content="MyZkool" />
-  <meta property="og:image" content="https://myzkool.in/logo.svg" />
+  <meta property="og:image" content="https://myzkool.in/assets/landing/og-preview.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="MyZkool School Management ERP and Website Builder preview" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="MyZkool, School Website Builder and Management ERP" />
+  <meta name="twitter:title" content="MyZkool | School Website Builder and Management ERP" />
   <meta name="twitter:description"
-    content="One unified platform for school websites, fee collections, attendance, and WhatsApp parent notifications." />
-  <meta name="twitter:image" content="https://myzkool.in/logo.svg" />
+    content="One unified platform for school websites, admissions, fee collection, attendance, and parent reminders." />
+  <meta name="twitter:image" content="https://myzkool.in/assets/landing/og-preview.jpg" />
   <meta name="google-site-verification" content="MBFhB-WQrNMnfJsvmntoCs_6-PXrpFGAG0rDaxaNTIM" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="alternate icon" href="/favicon.svg" />
-  <link rel="shortcut icon" href="/favicon.svg" />
+  <link rel="alternate icon" href="/favicon.ico" sizes="32x32" />
+  <link rel="shortcut icon" href="/favicon.ico" />
   <link rel="apple-touch-icon" href="/logo.svg" />
+  <link rel="sitemap" type="application/xml" title="Sitemap" href="https://myzkool.in/sitemap.xml" />
 
   <!-- Schema.org JSON-LD Structured Data for Search Engines -->
   <script type="application/ld+json">
@@ -41,14 +46,27 @@
         "name": "MyZkool",
         "url": "https://myzkool.in",
         "logo": "https://myzkool.in/logo.svg",
-        "description": "School website builder and cloud ERP management platform with automated WhatsApp parent notifications for Indian K-12 schools.",
+        "description": "School website builder and cloud ERP management platform for Indian K-12 schools.",
+        "founder": {
+          "@type": "Person",
+          "name": "Zuber Ahmad"
+        },
         "foundingLocation": {
           "@type": "Place",
-          "name": "Lucknow, Uttar Pradesh, India"
+          "name": "Mawai, Ayodhya, Uttar Pradesh, India"
+        },
+        "address": {
+          "@type": "PostalAddress",
+          "streetAddress": "Mawai",
+          "addressLocality": "Ayodhya",
+          "addressRegion": "Uttar Pradesh",
+          "postalCode": "224117",
+          "addressCountry": "IN"
         },
         "contactPoint": {
           "@type": "ContactPoint",
           "telephone": "+91-9555954854",
+          "email": "myzkool.official@gmail.com",
           "contactType": "customer service",
           "availableLanguage": ["English", "Hindi"],
           "areaServed": "IN"
@@ -62,19 +80,43 @@
         "@type": "SoftwareApplication",
         "@id": "https://myzkool.in/#software",
         "name": "MyZkool",
-        "operatingSystem": "Web, Android, iOS",
+        "operatingSystem": "Web",
         "applicationCategory": "EducationalApplication, BusinessApplication",
-        "description": "All in one school management system, website builder, fee collection ERP, and automated WhatsApp parent communication portal.",
+        "description": "All-in-one school management ERP, website builder, fee collection, and attendance platform for Indian schools.",
         "url": "https://myzkool.in",
+        "featureList": [
+          "Student Management and QR ID Cards",
+          "Online Admissions 9-Step Wizard",
+          "Daily Class and QR Attendance Tracking",
+          "Fee Management, Invoices, and Razorpay Payment Links",
+          "Transport Fleet, Routes, and Fee Zones",
+          "School Website Builder CMS",
+          "WhatsApp Fee Reminders and Notices",
+          "Role-Based Staff Access Control"
+        ],
         "publisher": {
           "@id": "https://myzkool.in/#organization"
         },
-        "offers": {
-          "@type": "Offer",
-          "price": "999",
-          "priceCurrency": "INR",
-          "priceValidUntil": "2027-12-31"
-        }
+        "offers": [
+          {
+            "@type": "Offer",
+            "name": "MyZkool Basic Plan (Up to 800 Students)",
+            "price": "999",
+            "priceCurrency": "INR",
+            "priceValidUntil": "2027-12-31",
+            "availability": "https://schema.org/InStock",
+            "url": "https://myzkool.in/#pricing"
+          },
+          {
+            "@type": "Offer",
+            "name": "MyZkool Pro Plan (Up to 1,800 Students)",
+            "price": "1799",
+            "priceCurrency": "INR",
+            "priceValidUntil": "2027-12-31",
+            "availability": "https://schema.org/InStock",
+            "url": "https://myzkool.in/#pricing"
+          }
+        ]
       }
     ]
   }
@@ -93,7 +135,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     rel="stylesheet"
-    href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     media="print"
     onload="this.media='all'"
   />
@@ -101,12 +143,11 @@
   <noscript>
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     />
   </noscript>
 
-  <!-- Razorpay Standard Web Checkout -->
-  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <!-- Razorpay Checkout is loaded dynamically on demand via src/services/razorpayService.ts -->
 </head>
 
 <body class="bg-[#F8FAFC] text-[#141A2E] antialiased selection:bg-[#2158E0] selection:text-white">

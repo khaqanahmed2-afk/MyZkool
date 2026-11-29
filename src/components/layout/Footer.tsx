@@ -1,82 +1,119 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { Mail, MessageSquare, MapPin, ShieldCheck, Instagram, Phone } from "lucide-react";
+import {
+  Mail,
+  MessageSquare,
+  MapPin,
+  Instagram,
+  Phone,
+  Clock,
+} from "lucide-react";
 import type { LegalDocType } from "../../types/landing";
 import { MyZkoolLogo } from "../common/MyZkoolLogo";
+import { BUSINESS_LEGAL_INFO } from "../../data/businessInfo";
 
 export interface FooterProps {
   onOpenLegal?: (doc: LegalDocType) => void;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onOpenLegal }) => {
+export const Footer: React.FC<FooterProps> = () => {
   return (
-    <footer className="bg-white border-t border-[#E6EAF3] pt-16 pb-12 text-[#5B6478]">
+    <footer className="bg-white border-t border-[#E2E8F0] pt-16 pb-12 text-[#475569]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 lg:gap-8 pb-12 border-b border-[#E6EAF3]">
-          
-          {/* Brand Col (2 cols wide on desktop) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 lg:gap-8 pb-12 border-b border-[#E2E8F0]">
+          {/* Brand Column */}
           <div className="lg:col-span-2 space-y-4">
             <MyZkoolLogo size={42} showText={true} />
-            
-            <p className="text-sm text-[#5B6478] leading-relaxed max-w-sm">
-              One platform for your school's website, ERP and parent communication. Designed for schools across India.
+
+            <p className="text-sm text-[#475569] leading-relaxed max-w-sm">
+              Cloud school ERP and website platform built for Indian K-12
+              institutions.
             </p>
 
-            <div className="text-xs text-[#5B6478] pt-1 space-y-1">
-              <div className="flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-[#2158E0] shrink-0" />
-                <span className="font-medium text-[#141A2E]">Based in Lucknow, Uttar Pradesh, India</span>
-              </div>
-              <p className="text-[11px] text-[#5B6478] pl-5">
-                MyZkool Technologies • Lucknow, Uttar Pradesh
+            <div className="text-xs text-[#475569] pt-1 space-y-1.5">
+              <p className="font-medium text-[#0F172A]">
+                Owned and operated by {BUSINESS_LEGAL_INFO.legalProprietor},{" "}
+                {BUSINESS_LEGAL_INFO.businessStructure} (
+                {BUSINESS_LEGAL_INFO.registration})
               </p>
+              <div className="flex items-start gap-1.5">
+                <MapPin
+                  className="w-3.5 h-3.5 text-[#2563EB] shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <span>{BUSINESS_LEGAL_INFO.address}</span>
+              </div>
             </div>
           </div>
 
-          {/* Product & Company Column */}
+          {/* Product & Solutions Column */}
           <div>
-            <h3 className="font-heading font-bold text-sm text-[#141A2E] tracking-wider uppercase mb-4">
-              Product &amp; Company
-            </h3>
+            <h2 className="font-heading font-bold text-sm text-[#0F172A] tracking-wider uppercase mb-4">
+              Platform &amp; Company
+            </h2>
             <ul className="space-y-2.5 text-sm">
               <li>
-                <Link to="/about" className="hover:text-[#2158E0] transition-colors font-medium text-[#2158E0]">
-                  About Us
+                <Link
+                  to="/about"
+                  className="hover:text-[#2563EB] transition-colors font-medium text-[#2563EB]"
+                >
+                  About MyZkool
                 </Link>
               </li>
               <li>
-                <a href="/#features" className="hover:text-[#2158E0] transition-colors">
-                  Features
+                <a
+                  href="/#product-showcase"
+                  className="hover:text-[#2563EB] transition-colors"
+                >
+                  Interactive Product Preview
                 </a>
               </li>
               <li>
-                <a href="/#website-builder" className="hover:text-[#2158E0] transition-colors">
+                <a
+                  href="/#features"
+                  className="hover:text-[#2563EB] transition-colors"
+                >
+                  ERP Modules Bento
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/#students-admissions"
+                  className="hover:text-[#2563EB] transition-colors"
+                >
+                  Students &amp; Admissions
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/#fee-management"
+                  className="hover:text-[#2563EB] transition-colors"
+                >
+                  Fee Management &amp; Receipts
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/#website-builder"
+                  className="hover:text-[#2563EB] transition-colors"
+                >
                   School Website Builder
                 </a>
               </li>
               <li>
-                <a href="/#academics" className="hover:text-[#2158E0] transition-colors">
-                  Academics &amp; Examinations
-                </a>
-              </li>
-              <li>
-                <a href="/#pricing" className="hover:text-[#2158E0] transition-colors">
+                <a
+                  href="/#pricing"
+                  className="hover:text-[#2563EB] transition-colors"
+                >
                   Pricing &amp; Plans
                 </a>
               </li>
               <li>
-                <a href="/#how-it-works" className="hover:text-[#2158E0] transition-colors">
-                  How it Works
-                </a>
-              </li>
-              <li>
-                <a href="/#roadmap" className="hover:text-[#2158E0] transition-colors">
-                  Product Roadmap
-                </a>
-              </li>
-              <li>
-                <a href="/#comparison-table" className="hover:text-[#2158E0] transition-colors">
-                  Feature Comparison
+                <a
+                  href="/#security-privacy"
+                  className="hover:text-[#2563EB] transition-colors"
+                >
+                  Security &amp; Privacy
                 </a>
               </li>
             </ul>
@@ -84,64 +121,91 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLegal }) => {
 
           {/* Legal & Trust Column */}
           <div>
-            <h3 className="font-heading font-bold text-sm text-[#141A2E] tracking-wider uppercase mb-4">
+            <h2 className="font-heading font-bold text-sm text-[#0F172A] tracking-wider uppercase mb-4">
               Legal &amp; Trust
-            </h3>
+            </h2>
             <ul className="space-y-2.5 text-sm">
               <li>
-                <button
-                  type="button"
-                  onClick={() => onOpenLegal?.("privacy")}
-                  className="hover:text-[#2158E0] transition-colors cursor-pointer text-left"
+                <Link
+                  to="/privacy-policy"
+                  className="hover:text-[#2563EB] transition-colors"
                 >
-                  Privacy Policy (DPDP Act)
-                </button>
+                  Privacy Policy
+                </Link>
               </li>
               <li>
-                <button
-                  type="button"
-                  onClick={() => onOpenLegal?.("terms")}
-                  className="hover:text-[#2158E0] transition-colors cursor-pointer text-left"
+                <Link
+                  to="/terms-of-service"
+                  className="hover:text-[#2563EB] transition-colors"
                 >
                   Terms of Service
-                </button>
+                </Link>
               </li>
               <li>
-                <button
-                  type="button"
-                  onClick={() => onOpenLegal?.("refund")}
-                  className="hover:text-[#2158E0] transition-colors cursor-pointer text-left"
+                <Link
+                  to="/refund-policy"
+                  className="hover:text-[#2563EB] transition-colors"
                 >
                   Refund &amp; Cancellation
-                </button>
+                </Link>
               </li>
               <li>
-                <button
-                  type="button"
-                  onClick={() => onOpenLegal?.("grievance")}
-                  className="hover:text-[#2158E0] transition-colors cursor-pointer text-left flex items-center gap-1"
+                <Link
+                  to="/grievance-officer"
+                  className="hover:text-[#2563EB] transition-colors"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Grievance Officer (Lucknow)</span>
-                </button>
+                  Grievance Redressal
+                </Link>
+              </li>
+              <li>
+                <a
+                  href="/#roadmap"
+                  className="hover:text-[#2563EB] transition-colors"
+                >
+                  Product Roadmap
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/#faq"
+                  className="hover:text-[#2563EB] transition-colors"
+                >
+                  FAQ
+                </a>
               </li>
             </ul>
           </div>
 
-          {/* Get in Touch Column */}
+          {/* Contact Us Column */}
           <div>
-            <h3 className="font-heading font-bold text-sm text-[#141A2E] tracking-wider uppercase mb-4">
-              Get in Touch
-            </h3>
+            <h2 className="font-heading font-bold text-sm text-[#0F172A] tracking-wider uppercase mb-4">
+              Contact Us
+            </h2>
             <ul className="space-y-3 text-sm">
+              <li className="flex items-start gap-2 text-xs text-[#475569]">
+                <MapPin
+                  className="w-4 h-4 text-[#64748B] shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <span>{BUSINESS_LEGAL_INFO.address}</span>
+              </li>
               <li>
                 <a
-                  href="tel:+919555954854"
-                  className="inline-flex items-center gap-2 text-[#141A2E] hover:text-[#2158E0] transition-colors"
-                  aria-label="Call +91 95559 54854"
+                  href={BUSINESS_LEGAL_INFO.emailHref}
+                  className="inline-flex items-center gap-2 text-[#0F172A] hover:text-[#2563EB] transition-colors break-all"
                 >
-                  <Phone className="w-4 h-4 text-[#5B6478] shrink-0" />
-                  <span>+91 95559 54854</span>
+                  <Mail className="w-4 h-4 text-[#64748B] shrink-0" aria-hidden="true" />
+                  <span>{BUSINESS_LEGAL_INFO.email}</span>
+                </a>
+              </li>
+              <li>
+                <a
+                  href={BUSINESS_LEGAL_INFO.phoneHref}
+                  className="inline-flex items-center gap-2 text-[#0F172A] hover:text-[#2563EB] transition-colors"
+                  aria-label={`Call ${BUSINESS_LEGAL_INFO.phoneDisplay}`}
+                >
+                  <Phone className="w-4 h-4 text-[#64748B] shrink-0" aria-hidden="true" />
+                  <span>{BUSINESS_LEGAL_INFO.phoneDisplay}</span>
                 </a>
               </li>
               <li>
@@ -150,19 +214,10 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLegal }) => {
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-2 text-emerald-700 font-semibold hover:text-emerald-800 transition-colors"
-                  aria-label="Chat on WhatsApp"
+                  aria-label="WhatsApp Support (+91 95559 54854, opens in new tab)"
                 >
-                  <MessageSquare className="w-4 h-4 shrink-0" />
+                  <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>WhatsApp Support</span>
-                </a>
-              </li>
-              <li>
-                <a
-                  href="mailto:khaqanbuilds@gmail.com"
-                  className="inline-flex items-center gap-2 text-[#141A2E] hover:text-[#2158E0] transition-colors"
-                >
-                  <Mail className="w-4 h-4 text-[#5B6478] shrink-0" />
-                  <span>khaqanbuilds@gmail.com</span>
                 </a>
               </li>
               <li>
@@ -170,33 +225,48 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLegal }) => {
                   href="https://www.instagram.com/myzkool"
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-2 text-pink-600 hover:text-pink-700 transition-colors font-medium"
+                  className="inline-flex items-center gap-2 text-[#BE185D] hover:text-[#9D174D] transition-colors font-medium"
                 >
-                  <Instagram className="w-4 h-4 shrink-0" />
+                  <Instagram className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>@myzkool</span>
                 </a>
               </li>
-              <li>
-                <div className="text-xs text-[#5B6478]">
-                  Support Hours: Mon to Sat, 8:00 AM to 7:00 PM IST
-                </div>
+              <li className="flex items-center gap-2 text-xs text-[#64748B]">
+                <Clock className="w-3.5 h-3.5 text-[#64748B] shrink-0" aria-hidden="true" />
+                <span>{BUSINESS_LEGAL_INFO.workingHoursShort}</span>
               </li>
             </ul>
           </div>
-
         </div>
 
         {/* Bottom Line */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5B6478]">
-          <p>© {new Date().getFullYear()} MyZkool Technologies. All rights reserved.</p>
-          <div className="flex items-center gap-4 text-[11px]">
-            <button onClick={() => onOpenLegal?.("privacy")} className="hover:underline cursor-pointer">Privacy Policy</button>
-            <span>•</span>
-            <button onClick={() => onOpenLegal?.("terms")} className="hover:underline cursor-pointer">Terms</button>
-            <span>•</span>
-            <button onClick={() => onOpenLegal?.("refund")} className="hover:underline cursor-pointer">Refunds</button>
-            <span>•</span>
-            <button onClick={() => onOpenLegal?.("grievance")} className="hover:underline cursor-pointer">Grievance Officer</button>
+        <div className="pt-8 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-[#64748B]">
+          <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-2 gap-y-1 text-center md:text-left">
+            <span>© 2026 MyZkool. All rights reserved.</span>
+            <span>&bull;</span>
+            <span>
+              Owned and operated by {BUSINESS_LEGAL_INFO.legalProprietor}, Sole
+              Proprietor.
+            </span>
+            <span>&bull;</span>
+            <span>Made in India</span>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 text-[11px]">
+            <Link to="/privacy-policy" className="hover:text-[#2563EB] hover:underline">
+              Privacy Policy
+            </Link>
+            <span>&bull;</span>
+            <Link to="/terms-of-service" className="hover:text-[#2563EB] hover:underline">
+              Terms of Service
+            </Link>
+            <span>&bull;</span>
+            <Link to="/refund-policy" className="hover:text-[#2563EB] hover:underline">
+              Refund &amp; Cancellation
+            </Link>
+            <span>&bull;</span>
+            <Link to="/grievance-officer" className="hover:text-[#2563EB] hover:underline">
+              Grievance Officer
+            </Link>
           </div>
         </div>
       </div>

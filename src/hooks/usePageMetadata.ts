@@ -10,10 +10,10 @@ export interface PageMetadataOptions {
   structuredData?: Record<string, unknown> | Array<Record<string, unknown>>;
 }
 
-const DEFAULT_TITLE = "MyZkool | School Website Builder & Management ERP with WhatsApp";
+const DEFAULT_TITLE = "MyZkool | School Website Builder & Management ERP";
 const DEFAULT_DESCRIPTION =
-  "One unified platform for school websites, fee collections, attendance, report cards, and automated WhatsApp parent notifications. Zero IT team required.";
-const DEFAULT_OG_IMAGE = "https://myzkool.in/logo.svg";
+  "One unified platform for school websites, admissions, fee collection, attendance, and parent reminders. Built for Indian K-12 schools with no IT team required.";
+const DEFAULT_OG_IMAGE = "https://myzkool.in/assets/landing/og-preview.jpg";
 
 function setMetaTag(selector: string, attribute: string, value: string, createIfMissing: { tag: string; attrName: string; attrVal: string }) {
   let element = document.querySelector(selector);

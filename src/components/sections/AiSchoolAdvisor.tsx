@@ -192,27 +192,32 @@ export const AiSchoolAdvisor: React.FC = () => {
   };
 
   return (
-    <div className="fixed bottom-5 right-5 z-40">
+    <aside aria-label="MyZkool AI Advisor" className="fixed bottom-5 right-5 z-40">
       {/* Floating Launcher Button */}
       {!isOpen && (
         <button
+          type="button"
           onClick={() => setIsOpen(true)}
           id="advisor-launcher-btn"
-          className="group flex items-center gap-2.5 px-4 sm:px-5 py-3.5 rounded-full bg-[#141A2E] hover:bg-[#2158E0] text-white shadow-xl shadow-[#141A2E]/20 hover:shadow-[#2158E0]/30 transition duration-300 cursor-pointer active:scale-95"
+          aria-label="Ask School Advisor"
+          className="group flex items-center gap-2.5 px-4 sm:px-5 py-3.5 rounded-full bg-[#141A2E] hover:bg-[#2158E0] text-white shadow-xl shadow-[#141A2E]/20 hover:shadow-[#2158E0]/30 transition duration-300 cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
         >
-          <div className="w-8 h-8 rounded-full bg-[#2158E0] group-hover:bg-white text-white group-hover:text-[#2158E0] flex items-center justify-center transition-colors">
+          <div className="w-8 h-8 rounded-full bg-[#2158E0] group-hover:bg-white text-white group-hover:text-[#2158E0] flex items-center justify-center transition-colors" aria-hidden="true">
             <Sparkles className="w-4 h-4" />
           </div>
-          <div className="text-left hidden sm:block">
+          <div className="text-left hidden sm:block" aria-hidden="true">
             <div className="text-xs font-bold leading-tight">Ask School Advisor</div>
-            <div className="text-[10px] text-blue-200">Instant AI &amp; Migration Help</div>
+            <div className="text-[10px] text-[#EFF6FF]">Instant AI &amp; Migration Help</div>
           </div>
         </button>
       )}
 
       {/* Floating Chat Drawer */}
       {isOpen && (
-        <div 
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="advisor-dialog-title"
           className="w-[92vw] sm:w-[410px] h-[560px] bg-white rounded-3xl shadow-2xl border border-[#E6EAF3] flex flex-col overflow-hidden animate-in slide-in-from-bottom-5 duration-200"
           id="advisor-modal-panel"
         >
@@ -220,17 +225,19 @@ export const AiSchoolAdvisor: React.FC = () => {
           <div className="p-4 bg-[#141A2E] text-white flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-[#2158E0] flex items-center justify-center text-white">
-                <Bot className="w-4 h-4" />
+                <Bot className="w-4 h-4" aria-hidden="true" />
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <h4 className="text-sm font-bold font-heading">MyZkool School Advisor</h4>
-                  <span className="text-[9px] font-bold uppercase bg-white/20 text-blue-100 px-1.5 py-0.2 rounded">
+                  <h2 id="advisor-dialog-title" className="text-sm font-bold font-heading">
+                    MyZkool School Advisor
+                  </h2>
+                  <span className="text-[9px] font-bold uppercase bg-[#1D4ED8] text-white px-1.5 py-0.5 rounded">
                     Beta
                   </span>
                 </div>
                 <p className="text-[10px] text-emerald-300 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
                   <span>Powered by Gemini AI</span>
                 </p>
               </div>
@@ -238,38 +245,49 @@ export const AiSchoolAdvisor: React.FC = () => {
 
             <div className="flex items-center gap-1">
               <button
+                type="button"
                 onClick={() => setIsOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-white/10 text-neutral-300 hover:text-white cursor-pointer"
-                aria-label="Close"
+                className="p-1.5 rounded-lg hover:bg-white/10 text-neutral-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                aria-label="Close School Advisor"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           </div>
 
           {/* Mode Switcher Tabs */}
-          <div className="px-3 pt-2 bg-[#F8FAFC] border-b border-[#E6EAF3] flex gap-2">
+          <div
+            role="tablist"
+            aria-label="School Advisor modes"
+            className="px-3 pt-2 bg-[#F8FAFC] border-b border-[#E6EAF3] flex gap-2"
+          >
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "chat"}
               onClick={() => setActiveTab("chat")}
               className={`flex-1 py-2 text-xs font-bold rounded-t-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                 activeTab === "chat"
-                  ? "bg-white text-[#2158E0] border-t border-x border-[#E6EAF3] -mb-px"
-                  : "text-[#5B6478] hover:text-[#141A2E]"
+                  ? "bg-white text-[#1D4ED8] border-t border-x border-[#E6EAF3] -mb-px"
+                  : "text-[#475569] hover:text-[#141A2E]"
               }`}
             >
-              <MessageSquare className="w-3.5 h-3.5" />
+              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Ask Questions</span>
             </button>
 
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "document"}
               onClick={() => setActiveTab("document")}
               className={`flex-1 py-2 text-xs font-bold rounded-t-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                 activeTab === "document"
-                  ? "bg-white text-[#2158E0] border-t border-x border-[#E6EAF3] -mb-px"
-                  : "text-[#5B6478] hover:text-[#141A2E]"
+                  ? "bg-white text-[#1D4ED8] border-t border-x border-[#E6EAF3] -mb-px"
+                  : "text-[#475569] hover:text-[#141A2E]"
               }`}
             >
-              <UploadCloud className="w-3.5 h-3.5" />
+              <UploadCloud className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Scan School Doc</span>
             </button>
           </div>
@@ -279,9 +297,9 @@ export const AiSchoolAdvisor: React.FC = () => {
             <div className="flex-1 flex flex-col overflow-hidden bg-[#FAFCFF]">
               {/* Messages scroll area */}
               <div className="flex-1 p-3.5 overflow-y-auto space-y-3">
-                {messages.map((m) => (
+                {messages.map((m, idx) => (
                   <div
-                    key={m.id || `${m.role}-${m.content.slice(0, 20)}`}
+                    key={`${idx}-${m.role}-${m.content.slice(0, 20)}`}
                     className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}
                   >
                     <div
@@ -367,12 +385,13 @@ export const AiSchoolAdvisor: React.FC = () => {
                   placeholder="Ask about website, fees, ERP or boards..."
                   className="flex-1 px-3.5 py-2 text-xs rounded-full border border-[#E6EAF3] focus:border-[#2158E0] outline-none"
                 />
-                <button aria-label="Action"
+                <button
+                  aria-label="Send message"
                   type="submit"
                   disabled={!inputMessage.trim() || isSending}
-                  className="w-8 h-8 rounded-full bg-[#2158E0] text-white flex items-center justify-center hover:bg-[#1a4ec4] transition-colors disabled:opacity-40 cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-[#2158E0] text-white flex items-center justify-center hover:bg-[#1a4ec4] transition-colors disabled:opacity-40 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
                 >
-                  <Send className="w-3.5 h-3.5" />
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </form>
             </div>
@@ -383,14 +402,14 @@ export const AiSchoolAdvisor: React.FC = () => {
             <div className="flex-1 p-4 overflow-y-auto bg-white flex flex-col justify-between">
               <div className="space-y-3">
                 <div className="text-center p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
-                  <FileCheck className="w-6 h-6 text-[#2158E0] mx-auto mb-1" />
-                  <h5 className="text-xs font-bold text-[#141A2E]">
+                  <FileCheck className="w-6 h-6 text-[#2158E0] mx-auto mb-1" aria-hidden="true" />
+                  <h3 className="text-xs font-bold text-[#141A2E]">
                     AI Document &amp; Register Scanner
-                  </h5>
-                  <p className="text-[11px] text-[#5B6478]">
+                  </h3>
+                  <p className="text-[11px] text-[#475569]">
                     Upload a photo of your school's paper register, fee receipt, timetable, or brochure to preview automated digitization.
                   </p>
-                  <div className="mt-2 pt-2 border-t border-blue-200/60 text-[10px] text-[#2158E0] font-semibold flex items-center justify-center gap-1">
+                  <div className="mt-2 pt-2 border-t border-blue-200/60 text-[10px] text-[#1D4ED8] font-semibold flex items-center justify-center gap-1">
                     <span>🔒 Ephemeral &amp; DPDP-Compliant: Files are analyzed in-memory and not stored.</span>
                   </div>
                 </div>
@@ -398,6 +417,7 @@ export const AiSchoolAdvisor: React.FC = () => {
                 <input
                   id="ai-advisor-file-upload"
                   name="advisorDocumentFile"
+                  aria-label="Upload school document image"
                   type="file"
                   accept="image/*"
                   ref={fileInputRef}
@@ -406,34 +426,37 @@ export const AiSchoolAdvisor: React.FC = () => {
                 />
 
                 {!uploadedImage ? (
-                  <div role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { (e.currentTarget as HTMLElement).click(); } }}
+                  <button
+                    type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="border-2 border-dashed border-[#CBD5E1] hover:border-[#2158E0] p-6 rounded-2xl text-center cursor-pointer bg-[#F8FAFC] transition-colors"
+                    className="w-full border-2 border-dashed border-[#CBD5E1] hover:border-[#2158E0] p-6 rounded-2xl text-center cursor-pointer bg-[#F8FAFC] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
                   >
-                    <UploadCloud className="w-8 h-8 text-[#5B6478] mx-auto mb-2" />
+                    <UploadCloud className="w-8 h-8 text-[#5B6478] mx-auto mb-2" aria-hidden="true" />
                     <div className="text-xs font-bold text-[#141A2E]">
                       Click or drop a school image here
                     </div>
                     <div className="text-[10px] text-[#5B6478] mt-0.5">
                       PNG, JPG, or screenshot up to 10MB
                     </div>
-                  </div>
+                  </button>
                 ) : (
                   <div className="space-y-3">
                     <div className="relative rounded-xl overflow-hidden border border-[#E6EAF3] max-h-36">
                       <img
                         src={uploadedImage}
-                        alt="Uploaded document"
+                        alt="Uploaded school document preview"
                         className="w-full h-36 object-cover"
                       />
-                      <button aria-label="Action"
+                      <button
+                        type="button"
+                        aria-label="Remove uploaded document"
                         onClick={() => {
                           setUploadedImage(null);
                           setAnalysisResult(null);
                         }}
-                        className="absolute top-2 right-2 p-1 bg-black/60 rounded-full text-white hover:bg-black cursor-pointer"
+                        className="absolute top-2 right-2 p-1 bg-black/75 rounded-full text-white hover:bg-black cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
 
@@ -459,6 +482,7 @@ export const AiSchoolAdvisor: React.FC = () => {
 
               <div className="pt-3 border-t border-[#E6EAF3] text-center">
                 <button
+                  type="button"
                   onClick={() => fileInputRef.current?.click()}
                   className="text-xs text-[#2158E0] font-semibold hover:underline cursor-pointer"
                 >
@@ -469,7 +493,7 @@ export const AiSchoolAdvisor: React.FC = () => {
           )}
         </div>
       )}
-    </div>
+    </aside>
   );
 };
 

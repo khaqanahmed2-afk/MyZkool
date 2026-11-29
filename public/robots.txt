@@ -3,6 +3,12 @@ Allow: /
 Allow: /about
 Allow: /login
 Allow: /register
+Allow: /privacy-policy
+Allow: /terms-of-service
+Allow: /refund-policy
+Allow: /grievance-officer
+Allow: /llms.txt
+Allow: /sitemap.xml
 
 # Disallow internal control plane, dashboard, onboarding and sensitive routes from indexing
 Disallow: /master-admin

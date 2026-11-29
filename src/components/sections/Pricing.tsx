@@ -1,390 +1,430 @@
 import React, { useState } from "react";
+import { Link } from "react-router-dom";
 import { Check, X } from "lucide-react";
 import { PRICING_COMPARISON_ROWS } from "../../data/landingData";
+import { DEFAULT_SUBSCRIPTION_PLANS } from "../../types/subscription";
+import { calculatePlanPricing, formatINR } from "../../utils/pricing";
+import { PLANS } from "../../constants/plans";
+import { Reveal } from "../common/Reveal";
 
 export interface PricingProps {
   onOpenDemo: (selectedPlan?: string) => void;
 }
 
+type CycleKey = "monthly" | "six_months" | "yearly";
+
+function ComparisonCell({
+  value,
+  highlightText = false,
+}: {
+  value: boolean | string;
+  highlightText?: boolean;
+}) {
+  if (typeof value !== "boolean") {
+    return (
+      <span
+        className={`text-xs ${
+          highlightText ? "font-bold text-[#1D4ED8]" : "font-semibold text-[#334155]"
+        }`}
+      >
+        {value}
+      </span>
+    );
+  }
+
+  return value ? (
+    <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-50 text-emerald-700">
+      <Check className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
+      <span className="sr-only">Included</span>
+    </span>
+  ) : (
+    <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-100 text-slate-600">
+      <X className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
+      <span className="sr-only">Not included</span>
+    </span>
+  );
+}
+
 export const Pricing: React.FC<PricingProps> = ({ onOpenDemo }) => {
-  const [billingCycle, setBillingCycle] = useState<"monthly" | "6month" | "12month">("monthly");
+  const [billingCycle, setBillingCycle] = useState<CycleKey>("monthly");
+
+  const basicPlan = DEFAULT_SUBSCRIPTION_PLANS.find((p) => p.slug === "basic")!;
+  const proPlan = DEFAULT_SUBSCRIPTION_PLANS.find((p) => p.slug === "pro")!;
+  const customPlan = DEFAULT_SUBSCRIPTION_PLANS.find((p) => p.slug === "custom")!;
+
+  const basicCalc = calculatePlanPricing(basicPlan, billingCycle);
+  const proCalc = calculatePlanPricing(proPlan, billingCycle);
 
   return (
-    <section className="py-20 bg-white border-b border-[#E6EAF3]" id="pricing">
+    <section
+      className="py-16 md:py-24 bg-[#F8FAFC] border-b border-[#E2E8F0] scroll-mt-20"
+      id="pricing"
+      aria-label="Pricing and Plan Comparison"
+    >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
-        {/* Section Header */}
-        <div className="max-w-3xl mx-auto text-center mb-12">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50 border border-blue-100 text-[#2158E0] text-xs font-bold tracking-wide uppercase mb-3">
-            Clear, Transparent Pricing
-          </div>
-          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold font-heading text-[#141A2E] tracking-tight">
-            Fair Plans for Indian Schools
-          </h2>
-          <p className="mt-4 text-base sm:text-lg text-[#5B6478]">
-            No unexpected setup charges. Upgrade or downgrade anytime as your admissions grow.
-          </p>
+        <Reveal>
+          <div className="max-w-3xl mx-auto text-center mb-12">
+            <div className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-xs font-bold tracking-wider uppercase mb-3.5">
+              Transparent Pricing
+            </div>
+            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold font-heading text-[#0F172A] tracking-tight">
+              Clear Plans Built for Indian Schools
+            </h2>
+            <p className="mt-3.5 text-base sm:text-lg text-[#475569]">
+              Every plan includes a 14-day free trial. Choose a billing interval
+              that suits your school&apos;s budget.
+            </p>
 
-          {/* Billing Cycle Switcher */}
-          <div className="mt-8 inline-flex items-center p-1.5 bg-[#F1F5F9] rounded-full border border-[#E6EAF3] max-w-md w-full justify-between">
-            <button
-              onClick={() => setBillingCycle("monthly")}
-              className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-full transition-colors cursor-pointer ${
-                billingCycle === "monthly"
-                  ? "bg-white text-[#141A2E] shadow-xs"
-                  : "text-[#5B6478] hover:text-[#141A2E]"
-              }`}
+            {/* Billing Cycle Switcher */}
+            <div
+              role="group"
+              aria-label="Billing interval"
+              className="mt-8 inline-flex items-center p-1.5 bg-white rounded-full border border-[#E2E8F0] max-w-md w-full justify-between shadow-2xs"
             >
-              Monthly
-            </button>
-            <button
-              onClick={() => setBillingCycle("6month")}
-              className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-full transition-colors flex items-center justify-center gap-1 cursor-pointer ${
-                billingCycle === "6month"
-                  ? "bg-white text-[#2158E0] shadow-xs"
-                  : "text-[#5B6478] hover:text-[#141A2E]"
-              }`}
-            >
-              <span>6 Months</span>
-              <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded-full font-bold">5% off</span>
-            </button>
-            <button
-              onClick={() => setBillingCycle("12month")}
-              className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-full transition-colors flex items-center justify-center gap-1 cursor-pointer ${
-                billingCycle === "12month"
-                  ? "bg-white text-[#2158E0] shadow-xs"
-                  : "text-[#5B6478] hover:text-[#141A2E]"
-              }`}
-            >
-              <span>12 Months</span>
-              <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded-full font-bold">10% off</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setBillingCycle("monthly")}
+                aria-pressed={billingCycle === "monthly"}
+                className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${
+                  billingCycle === "monthly"
+                    ? "bg-[#2563EB] text-white shadow-2xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                Monthly
+              </button>
+              <button
+                type="button"
+                onClick={() => setBillingCycle("six_months")}
+                aria-pressed={billingCycle === "six_months"}
+                className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-full transition-colors flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${
+                  billingCycle === "six_months"
+                    ? "bg-[#2563EB] text-white shadow-2xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                <span>6 Months</span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
+                    billingCycle === "six_months"
+                      ? "bg-[#1D4ED8] text-white"
+                      : "bg-emerald-100 text-emerald-800"
+                  }`}
+                >
+                  5% off
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBillingCycle("yearly")}
+                aria-pressed={billingCycle === "yearly"}
+                className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-full transition-colors flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${
+                  billingCycle === "yearly"
+                    ? "bg-[#2563EB] text-white shadow-2xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                <span>12 Months</span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
+                    billingCycle === "yearly"
+                      ? "bg-[#1D4ED8] text-white"
+                      : "bg-emerald-100 text-emerald-800"
+                  }`}
+                >
+                  10% off
+                </span>
+              </button>
+            </div>
           </div>
-        </div>
+        </Reveal>
 
         {/* 3-Tier Cards */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-stretch mb-20">
-          
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8 items-stretch mb-14">
           {/* 1. Basic Plan */}
-          <div className="bg-[#F8FAFC] rounded-2xl border border-[#E6EAF3] p-7 flex flex-col justify-between hover:shadow-md transition">
+          <div className="bg-white rounded-3xl border border-[#E2E8F0] p-7 flex flex-col justify-between shadow-2xs">
             <div>
-              <div className="flex justify-between items-center mb-4">
-                <h3 className="text-xl font-bold font-heading text-[#141A2E]">Basic</h3>
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-neutral-200/70 text-[#5B6478]">
-                  Up to 800 students
+              <div className="flex justify-between items-center gap-2 mb-4">
+                <h3 className="text-xl font-bold font-heading text-[#0F172A]">
+                  {basicPlan.name}
+                </h3>
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[#475569]">
+                  {basicPlan.student_capacity_label}
                 </span>
               </div>
 
-              {/* Price display */}
               <div className="mb-6">
-                {billingCycle === "monthly" && (
-                  <div>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-4xl font-extrabold font-heading text-[#141A2E]">₹999</span>
-                      <span className="text-sm text-[#5B6478]">/ month</span>
-                    </div>
-                    <div className="text-xs text-[#5B6478] mt-1">Billed monthly</div>
-                  </div>
-                )}
-                {billingCycle === "6month" && (
-                  <div>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-4xl font-extrabold font-heading text-[#141A2E]">₹949</span>
-                      <span className="text-sm text-[#5B6478]">/ month</span>
-                    </div>
-                    <div className="text-xs text-emerald-800 font-semibold mt-1">
-                      ₹5,694 total billed every 6 months (5% off)
-                    </div>
-                  </div>
-                )}
-                {billingCycle === "12month" && (
-                  <div>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-4xl font-extrabold font-heading text-[#141A2E]">₹899</span>
-                      <span className="text-sm text-[#5B6478]">/ month</span>
-                    </div>
-                    <div className="text-xs text-emerald-800 font-semibold mt-1">
-                      ₹10,789 total billed annually (10% off)
-                    </div>
-                  </div>
-                )}
+                <div className="flex items-baseline gap-1">
+                  <span className="text-4xl font-extrabold font-heading text-[#0F172A]">
+                    {formatINR(basicCalc.effectiveMonthlyRate)}
+                  </span>
+                  <span className="text-sm text-[#64748B]">/ month</span>
+                </div>
+                <div className="text-xs text-[#64748B] mt-1">
+                  {billingCycle === "monthly"
+                    ? "Billed monthly (+ 18% GST)"
+                    : `${basicCalc.formattedSubtotal} billed ${
+                        billingCycle === "six_months" ? "every 6 months" : "annually"
+                      } (${basicCalc.discountPercent}% off, + 18% GST)`}
+                </div>
               </div>
 
-              <div className="space-y-3 pb-6 border-t border-[#E6EAF3] pt-5 text-sm text-[#141A2E]">
-                <div className="font-semibold text-xs text-[#5B6478] uppercase tracking-wider">Includes:</div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-[#2158E0] shrink-0" />
-                  <span>Website Builder</span>
+              <div className="space-y-3 pb-6 border-t border-[#E2E8F0] pt-5 text-sm text-[#0F172A]">
+                <div className="font-semibold text-xs text-[#64748B] uppercase tracking-wider">
+                  Includes:
                 </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-[#2158E0] shrink-0" />
-                  <span>Admissions Pipeline</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-[#2158E0] shrink-0" />
-                  <span>Fees &amp; Payments</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-[#2158E0] shrink-0" />
-                  <span>Attendance</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-[#2158E0] shrink-0" />
-                  <span>WhatsApp Communication</span>
-                </div>
+                {[
+                  `Up to ${PLANS.basic.studentCap} students & ${basicPlan.max_staff} staff`,
+                  `Website Builder (up to ${PLANS.basic.features.website} pages, ${PLANS.basic.features.website_storage_mb} MB storage)`,
+                  "Admissions & Student Directory + QR ID Cards",
+                  "Fees, Invoicing & Razorpay Online Links",
+                  "Daily & QR Attendance Tracking",
+                  "WhatsApp Fee Reminders & Digital Receipts",
+                ].map((feat) => (
+                  <div key={feat} className="flex items-start gap-2.5">
+                    <Check
+                      className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <span>{feat}</span>
+                  </div>
+                ))}
               </div>
             </div>
 
-            <button
-              onClick={() => onOpenDemo("Basic")}
-              className="w-full py-3.5 px-4 rounded-full border border-[#E6EAF3] bg-white text-[#141A2E] hover:border-[#2158E0] hover:text-[#2158E0] font-semibold text-sm transition-colors cursor-pointer shadow-xs"
-            >
-              Choose Basic
-            </button>
+            <div className="space-y-2.5">
+              <Link
+                to="/register"
+                className="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-sm text-center block focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] transition-colors"
+              >
+                Start 14-Day Free Trial
+              </Link>
+              <button
+                type="button"
+                onClick={() => onOpenDemo("Basic")}
+                className="w-full py-2.5 px-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-[#2563EB] hover:text-[#2563EB] font-semibold text-xs transition-colors cursor-pointer"
+              >
+                Book Basic Plan Demo
+              </button>
+            </div>
           </div>
 
-          {/* 2. Pro Plan (HIGHLIGHTED in solid brand-blue #2158E0) */}
-          <div className="bg-[#2158E0] text-white rounded-2xl border-2 border-[#1a4ec4] p-7 flex flex-col justify-between shadow-2xl shadow-[#2158E0]/30 transform lg:-translate-y-3 relative">
-            {/* Badge */}
-            <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-[#1FAE7A] text-white px-4 py-1 rounded-full text-xs font-bold tracking-wide uppercase shadow-sm">
-              Most Schools Pick This
+          {/* 2. Pro Plan */}
+          <div className="bg-[#2563EB] text-white rounded-3xl border-2 border-[#1D4ED8] p-7 flex flex-col justify-between shadow-xl shadow-[#2563EB]/20 relative">
+            <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-[#0F172A] text-white px-4 py-1 rounded-full text-xs font-bold tracking-wide uppercase">
+              Most Popular
             </div>
 
             <div>
-              <div className="flex justify-between items-center mb-4 mt-1">
-                <h3 className="text-xl font-bold font-heading text-white">Pro</h3>
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white/20 text-white">
-                  Up to 1,800 students
+              <div className="flex justify-between items-center gap-2 mb-4 mt-1">
+                <h3 className="text-xl font-bold font-heading text-white">
+                  {proPlan.name}
+                </h3>
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#1D4ED8] border border-white/25 text-white">
+                  {proPlan.student_capacity_label}
                 </span>
               </div>
 
-              {/* Price display */}
               <div className="mb-6">
-                {billingCycle === "monthly" && (
-                  <div>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-4xl font-extrabold font-heading text-white">₹1,799</span>
-                      <span className="text-sm text-blue-100">/ month</span>
-                    </div>
-                    <div className="text-xs text-blue-100 mt-1">Billed monthly</div>
-                  </div>
-                )}
-                {billingCycle === "6month" && (
-                  <div>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-4xl font-extrabold font-heading text-white">₹1,709</span>
-                      <span className="text-sm text-blue-100">/ month</span>
-                    </div>
-                    <div className="text-xs text-emerald-300 font-semibold mt-1">
-                      ₹10,254 total billed every 6 months (5% off)
-                    </div>
-                  </div>
-                )}
-                {billingCycle === "12month" && (
-                  <div>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-4xl font-extrabold font-heading text-white">₹1,619</span>
-                      <span className="text-sm text-blue-100">/ month</span>
-                    </div>
-                    <div className="text-xs text-emerald-300 font-semibold mt-1">
-                      ₹19,429 total billed annually (10% off)
-                    </div>
-                  </div>
-                )}
+                <div className="flex items-baseline gap-1">
+                  <span className="text-4xl font-extrabold font-heading text-white">
+                    {formatINR(proCalc.effectiveMonthlyRate)}
+                  </span>
+                  <span className="text-sm text-[#EFF6FF]">/ month</span>
+                </div>
+                <div className="text-xs text-[#EFF6FF] mt-1">
+                  {billingCycle === "monthly"
+                    ? "Billed monthly (+ 18% GST)"
+                    : `${proCalc.formattedSubtotal} billed ${
+                        billingCycle === "six_months" ? "every 6 months" : "annually"
+                      } (${proCalc.discountPercent}% off, + 18% GST)`}
+                </div>
               </div>
 
               <div className="space-y-3 pb-6 border-t border-white/20 pt-5 text-sm text-white">
-                <div className="font-semibold text-xs text-blue-100 uppercase tracking-wider">
+                <div className="font-semibold text-xs text-[#EFF6FF] uppercase tracking-wider">
                   Everything in Basic, plus:
                 </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-300 shrink-0" />
-                  <span>Exams &amp; Report Cards</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-300 shrink-0" />
-                  <span>Timetable &amp; Schedules</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-300 shrink-0" />
-                  <span>Staff &amp; Student Records</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-300 shrink-0" />
-                  <span>Transport Tracking</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-300 shrink-0" />
-                  <span>Priority WhatsApp Support</span>
-                </div>
+                {[
+                  `Up to ${PLANS.pro.studentCap.toLocaleString("en-IN")} students & ${proPlan.max_staff} staff`,
+                  `Website Builder (up to ${PLANS.pro.features.website} pages, 1 GB storage)`,
+                  "Transport Management (Vehicles, Routes & Zones)",
+                  "Bulk Transport Assignment & Renewals",
+                  "Priority Administrative Support",
+                ].map((feat) => (
+                  <div key={feat} className="flex items-start gap-2.5">
+                    <Check
+                      className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <span>{feat}</span>
+                  </div>
+                ))}
               </div>
             </div>
 
-            <button
-              onClick={() => onOpenDemo("Pro")}
-              className="w-full py-3.5 px-4 rounded-full bg-white text-[#2158E0] hover:bg-blue-50 font-bold text-sm transition cursor-pointer shadow-md shadow-black/10 active:scale-[0.98]"
-            >
-              Choose Pro Plan
-            </button>
+            <div className="space-y-2.5">
+              <Link
+                to="/register"
+                className="w-full py-3 px-4 rounded-xl bg-white text-[#2563EB] hover:bg-[#EFF6FF] font-bold text-sm text-center block focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-colors"
+              >
+                Start 14-Day Free Trial
+              </Link>
+              <button
+                type="button"
+                onClick={() => onOpenDemo("Pro")}
+                className="w-full py-2.5 px-4 rounded-xl border border-white/30 bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-semibold text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-colors cursor-pointer"
+              >
+                Book Pro Plan Demo
+              </button>
+            </div>
           </div>
 
           {/* 3. Custom Plan */}
-          <div className="bg-[#F8FAFC] rounded-2xl border border-[#E6EAF3] p-7 flex flex-col justify-between hover:shadow-md transition">
+          <div className="bg-white rounded-3xl border border-[#E2E8F0] p-7 flex flex-col justify-between shadow-2xs">
             <div>
-              <div className="flex justify-between items-center mb-4">
-                <h3 className="text-xl font-bold font-heading text-[#141A2E]">Custom</h3>
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-neutral-200/70 text-[#5B6478]">
-                  Above 1,800 students
+              <div className="flex justify-between items-center gap-2 mb-4">
+                <h3 className="text-xl font-bold font-heading text-[#0F172A]">
+                  {customPlan.name}
+                </h3>
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[#475569]">
+                  {customPlan.student_capacity_label}
                 </span>
               </div>
 
-              {/* Price display */}
               <div className="mb-6">
                 <div className="flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold font-heading text-[#141A2E]">Custom Quote</span>
+                  <span className="text-3xl font-extrabold font-heading text-[#0F172A]">
+                    Custom Quote
+                  </span>
                 </div>
-                <div className="text-xs text-[#5B6478] mt-1">Multi branch or large institutions</div>
+                <div className="text-xs text-[#64748B] mt-1">
+                  For large schools or multi-branch groups
+                </div>
               </div>
 
-              <div className="space-y-3 pb-6 border-t border-[#E6EAF3] pt-5 text-sm text-[#141A2E]">
-                <div className="font-semibold text-xs text-[#5B6478] uppercase tracking-wider">
+              <div className="space-y-3 pb-6 border-t border-[#E2E8F0] pt-5 text-sm text-[#0F172A]">
+                <div className="font-semibold text-xs text-[#64748B] uppercase tracking-wider">
                   Everything in Pro, plus:
                 </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-[#2158E0] shrink-0" />
-                  <span>Multi Branch Management</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-[#2158E0] shrink-0" />
-                  <span>Dedicated Onboarding Specialist</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-[#2158E0] shrink-0" />
-                  <span>Custom Analytics &amp; Reporting</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-[#2158E0] shrink-0" />
-                  <span>Tailored Server Isolation</span>
-                </div>
+                {[
+                  "Support for 1,800+ students",
+                  "Multi-branch school configuration",
+                  "Dedicated onboarding specialist",
+                  "Tailored institutional billing terms",
+                ].map((feat) => (
+                  <div key={feat} className="flex items-start gap-2.5">
+                    <Check
+                      className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <span>{feat}</span>
+                  </div>
+                ))}
               </div>
             </div>
 
             <button
+              type="button"
               onClick={() => onOpenDemo("Custom")}
-              className="w-full py-3.5 px-4 rounded-full border border-[#E6EAF3] bg-white text-[#141A2E] hover:border-[#2158E0] hover:text-[#2158E0] font-semibold text-sm transition-colors cursor-pointer shadow-xs"
+              className="w-full py-3 px-4 rounded-xl border border-[#2563EB] bg-white text-[#2563EB] hover:bg-[#EFF6FF] font-semibold text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] transition-colors cursor-pointer"
             >
-              Contact Us for a Quote
+              Contact Sales for a Quote
             </button>
           </div>
-
         </div>
 
-        {/* Pricing Footnote & Transparency Bar */}
-        <div className="mb-16 max-w-3xl mx-auto space-y-2 text-center">
-          <div className="p-3.5 bg-[#F8FAFC] rounded-2xl border border-[#E6EAF3] text-xs sm:text-sm text-[#141A2E] font-medium flex flex-wrap items-center justify-center gap-2">
-            <span>Prepay for 6 or 12 months and save 5% or 10%.</span>
-            <span className="text-[#2158E0] font-semibold">Zero setup fee • No hidden charges.</span>
-          </div>
-          <div className="text-[11px] sm:text-xs text-[#5B6478] space-y-1">
-            <p>
-              * Prices are exclusive of 18% GST. B2B GST tax invoice with Input Tax Credit (ITC) provided for registered trusts/societies.
-            </p>
-            <p>
-              <strong>Accepted Payments:</strong> UPI (PhonePe, GPay, Paytm), RuPay, Debit/Credit Cards, NetBanking &amp; NEFT/RTGS. Includes a 30 day money back satisfaction guarantee and pro rata refunds for prepaid plans.
-            </p>
-          </div>
+        {/* Billing & GST Footnote */}
+        <div className="mb-14 max-w-3xl mx-auto text-center space-y-1.5 text-xs text-[#64748B]">
+          <p className="font-medium text-[#0F172A]">
+            All plans include a 14-day free trial. Prepay for 6 months (5% off)
+            or 12 months (10% off).
+          </p>
+          <p>
+            Prices shown are exclusive of 18% GST. Accepted payment methods via
+            Razorpay: UPI, Debit/Credit Cards, and NetBanking.{" "}
+            <Link to="/refund-policy" className="text-[#2563EB] hover:underline font-medium">
+              Refund Policy
+            </Link>
+          </p>
         </div>
 
-        {/* Complete Feature Comparison Table */}
-        <div className="mt-12 bg-white rounded-3xl border border-[#E6EAF3] shadow-sm overflow-hidden" id="comparison-table">
-          <div className="p-6 sm:p-8 bg-[#F8FAFC] border-b border-[#E6EAF3] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        {/* Detailed Plan Comparison Table */}
+        <div
+          className="bg-white rounded-2xl sm:rounded-3xl border border-[#E2E8F0] shadow-2xs overflow-hidden"
+          id="comparison-table"
+        >
+          <div className="p-6 sm:p-8 bg-[#F8FAFC] border-b border-[#E2E8F0] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
-              <h3 className="text-2xl font-bold font-heading text-[#141A2E]">
-                Detailed Feature Comparison
+              <h3 className="text-xl sm:text-2xl font-bold font-heading text-[#0F172A]">
+                Detailed Plan Comparison
               </h3>
-              <p className="text-sm text-[#5B6478] mt-1">
-                A clear, itemized breakdown of what is enabled across every tier.
+              <p className="text-sm text-[#475569] mt-1">
+                Verified limits and active modules included in each tier.
               </p>
             </div>
             <button
+              type="button"
               onClick={() => onOpenDemo()}
-              className="text-xs font-semibold px-4 py-2 bg-[#2158E0] text-white rounded-full hover:bg-[#1a4ec4] transition-colors cursor-pointer"
+              className="text-xs font-semibold px-4 py-2.5 bg-[#2563EB] text-white rounded-xl hover:bg-[#1D4ED8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] transition-colors cursor-pointer"
             >
-              Get Free Consultation
+              Talk to Our Team
             </button>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full min-w-[620px] text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[#E6EAF3] bg-white text-[#141A2E]">
-                  <th className="py-4 px-6 font-bold text-base">Feature</th>
-                  <th className="py-4 px-6 font-bold text-base text-center w-36 sm:w-44">Basic</th>
-                  <th className="py-4 px-6 font-bold text-base text-center w-36 sm:w-44 bg-blue-50/50 text-[#2158E0]">
-                    Pro (Popular)
+                <tr className="border-b border-[#E2E8F0] bg-white text-[#0F172A]">
+                  <th scope="col" className="py-4 px-6 font-bold text-sm sm:text-base">
+                    Capability / Limit
                   </th>
-                  <th className="py-4 px-6 font-bold text-base text-center w-36 sm:w-44">Custom</th>
+                  <th
+                    scope="col"
+                    className="py-4 px-6 font-bold text-sm sm:text-base text-center w-40"
+                  >
+                    Basic
+                  </th>
+                  <th
+                    scope="col"
+                    className="py-4 px-6 font-bold text-sm sm:text-base text-center w-44 bg-[#EFF6FF]/70 text-[#2563EB]"
+                  >
+                    Pro
+                  </th>
+                  <th
+                    scope="col"
+                    className="py-4 px-6 font-bold text-sm sm:text-base text-center w-40"
+                  >
+                    Custom
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E6EAF3]">
+              <tbody className="divide-y divide-[#E2E8F0]">
                 {PRICING_COMPARISON_ROWS.map((row, idx) => (
-                  <tr 
-                    key={row.feature} 
-                    className={`hover:bg-[#F8FAFC] transition-colors ${idx % 2 === 0 ? "bg-white" : "bg-[#FAFBFD]"}`}
+                  <tr
+                    key={row.feature}
+                    className={idx % 2 === 0 ? "bg-white" : "bg-[#F8FAFC]"}
                   >
-                    <td className="py-3.5 px-6 font-medium text-[#141A2E]">
+                    <th
+                      scope="row"
+                      className="py-3.5 px-6 font-medium text-[#0F172A] text-left"
+                    >
                       {row.feature}
-                    </td>
-                    
+                    </th>
+
                     {/* Basic cell */}
                     <td className="py-3.5 px-6 text-center">
-                      {typeof row.basic === "boolean" ? (
-                        row.basic ? (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-50 text-emerald-600">
-                            <Check className="w-4 h-4 stroke-[2.5]" />
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-neutral-100 text-neutral-400">
-                            <X className="w-4 h-4 stroke-[2.5]" />
-                          </span>
-                        )
-                      ) : (
-                        <span className="font-semibold text-xs text-[#5B6478]">{row.basic}</span>
-                      )}
+                      <ComparisonCell value={row.basic} />
                     </td>
 
                     {/* Pro cell */}
-                    <td className="py-3.5 px-6 text-center bg-blue-50/30">
-                      {typeof row.pro === "boolean" ? (
-                        row.pro ? (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-50 text-emerald-600">
-                            <Check className="w-4 h-4 stroke-[2.5]" />
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-neutral-100 text-neutral-400">
-                            <X className="w-4 h-4 stroke-[2.5]" />
-                          </span>
-                        )
-                      ) : (
-                        <span className="font-bold text-xs text-[#2158E0]">{row.pro}</span>
-                      )}
+                    <td className="py-3.5 px-6 text-center bg-[#EFF6FF]/40">
+                      <ComparisonCell value={row.pro} highlightText />
                     </td>
 
                     {/* Custom cell */}
                     <td className="py-3.5 px-6 text-center">
-                      {typeof row.custom === "boolean" ? (
-                        row.custom ? (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-50 text-emerald-600">
-                            <Check className="w-4 h-4 stroke-[2.5]" />
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-neutral-100 text-neutral-400">
-                            <X className="w-4 h-4 stroke-[2.5]" />
-                          </span>
-                        )
-                      ) : (
-                        <span className="font-semibold text-xs text-[#141A2E]">{row.custom}</span>
-                      )}
+                      <ComparisonCell value={row.custom} />
                     </td>
                   </tr>
                 ))}
@@ -392,7 +432,6 @@ export const Pricing: React.FC<PricingProps> = ({ onOpenDemo }) => {
             </table>
           </div>
         </div>
-
       </div>
     </section>
   );

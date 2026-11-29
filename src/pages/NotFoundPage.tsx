@@ -172,9 +172,9 @@ export default function NotFoundPage() {
               <span>+91 95559 54854</span>
             </a>
             <span>•</span>
-            <a href="mailto:khaqanbuilds@gmail.com" className="hover:text-[#2158E0] font-medium flex items-center gap-1">
+            <a href="mailto:myzkool.official@gmail.com" className="hover:text-[#2158E0] font-medium flex items-center gap-1">
               <Mail className="w-3 h-3" />
-              <span>khaqanbuilds@gmail.com</span>
+              <span>myzkool.official@gmail.com</span>
             </a>
           </div>
         </div>
@@ -183,13 +183,17 @@ export default function NotFoundPage() {
       {/* Footer */}
       <footer className="w-full bg-white border-t border-[#E6EAF3] py-5 px-4 text-center text-xs text-[#5B6478]">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>© 2024–{new Date().getFullYear()} MyZkool Technologies. All rights reserved.</span>
-          <div className="flex items-center gap-4 text-[11px]">
+          <span>© 2026 MyZkool. Owned and operated by Zuber Ahmad, Sole Proprietor.</span>
+          <div className="flex flex-wrap items-center justify-center gap-3 text-[11px]">
             <Link to="/" className="hover:underline">Home</Link>
             <span>•</span>
-            <Link to="/about" className="hover:underline">About</Link>
+            <Link to="/privacy-policy" className="hover:underline">Privacy Policy</Link>
             <span>•</span>
-            <Link to="/login" className="hover:underline">Login</Link>
+            <Link to="/terms-of-service" className="hover:underline">Terms</Link>
+            <span>•</span>
+            <Link to="/refund-policy" className="hover:underline">Refunds</Link>
+            <span>•</span>
+            <Link to="/grievance-officer" className="hover:underline">Grievance</Link>
           </div>
         </div>
       </footer>

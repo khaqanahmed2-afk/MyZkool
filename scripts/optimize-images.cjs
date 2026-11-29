@@ -7,7 +7,6 @@ const publicDir = path.join(__dirname, '..', 'public');
 const tasks = [
   { input: 'hero-laptop.png', outputWebp: 'hero-laptop.webp', quality: 85 },
   { input: 'myzkoolp.png', outputWebp: 'myzkoolp.webp', quality: 85 },
-  { input: 'Ahiri Naskar.png', outputWebp: 'Ahiri Naskar.webp', quality: 85 },
   { input: 'Aqsa Ibrahim.jpg', outputWebp: 'Aqsa Ibrahim.webp', quality: 85 },
   { input: 'Khaqan Ahmad.jpg', outputWebp: 'Khaqan Ahmad.webp', quality: 85 },
 ];

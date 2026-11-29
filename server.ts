@@ -2,6 +2,8 @@ import "dotenv/config";
 import express, { Request, Response } from "express";
 import http from "http";
 import path from "path";
+import fs from "fs";
+import zlib from "zlib";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Modality } from "@google/genai";
 import dotenv from "dotenv";
@@ -346,9 +348,127 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    const precompressedCache = new Map<string, { raw: Buffer; gzip?: Buffer; br?: Buffer; mime: string }>();
+    const MIME_TYPES: Record<string, string> = {
+      ".html": "text/html; charset=utf-8",
+      ".js": "application/javascript; charset=utf-8",
+      ".mjs": "application/javascript; charset=utf-8",
+      ".css": "text/css; charset=utf-8",
+      ".svg": "image/svg+xml",
+      ".ico": "image/x-icon",
+      ".json": "application/json; charset=utf-8",
+      ".xml": "application/xml; charset=utf-8",
+      ".txt": "text/plain; charset=utf-8",
+      ".md": "text/markdown; charset=utf-8",
+    };
+
+    // Serve compressed & cache-controlled static text assets cleanly without external middleware
+    app.use((req: Request, res: Response, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") return next();
+      if (req.path.startsWith("/api/")) return next();
+
+      const cleanRel = req.path === "/" ? "index.html" : req.path.replace(/^\/+/, "");
+      const ext = path.extname(cleanRel).toLowerCase();
+      const mime = MIME_TYPES[ext];
+      if (!mime) return next();
+
+      const filePath = path.resolve(distPath, cleanRel);
+      if (!filePath.startsWith(distPath) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        return next();
+      }
+
+      let entry = precompressedCache.get(filePath);
+      if (!entry) {
+        const raw = fs.readFileSync(filePath);
+        entry = {
+          raw,
+          gzip: raw.length > 512 ? zlib.gzipSync(raw, { level: 6 }) : undefined,
+          br: raw.length > 512 ? zlib.brotliCompressSync(raw, {
+            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 },
+          }) : undefined,
+          mime,
+        };
+        precompressedCache.set(filePath, entry);
+      }
+
+      res.setHeader("Content-Type", entry.mime);
+      res.setHeader("Vary", "Accept-Encoding");
+      if (req.path.startsWith("/assets/") && (ext === ".js" || ext === ".css")) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      } else if (ext === ".html") {
+        res.setHeader("Cache-Control", "no-cache");
+      } else if (ext === ".txt" || ext === ".xml" || ext === ".json" || ext === ".md") {
+        res.setHeader("Cache-Control", "public, max-age=3600");
+      } else {
+        res.setHeader("Cache-Control", "public, max-age=86400");
+      }
+
+      const accept = String(req.headers["accept-encoding"] || "");
+      if (entry.br && accept.includes("br")) {
+        res.setHeader("Content-Encoding", "br");
+        res.send(req.method === "HEAD" ? undefined : entry.br);
+      } else if (entry.gzip && accept.includes("gzip")) {
+        res.setHeader("Content-Encoding", "gzip");
+        res.send(req.method === "HEAD" ? undefined : entry.gzip);
+      } else {
+        res.send(req.method === "HEAD" ? undefined : entry.raw);
+      }
+    });
+
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders(res, filePath) {
+          if (filePath.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-cache");
+          } else if (filePath.includes(`${path.sep}assets${path.sep}landing${path.sep}`) || /\.(webp|avif|jpg|jpeg|png|svg|ico|woff2)$/i.test(filePath)) {
+            res.setHeader("Cache-Control", "public, max-age=604800");
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
+        },
+      })
+    );
+
+    // Return genuine 404 for missing static assets, discovery files, or .well-known paths instead of SPA HTML
+    app.use((req: Request, res: Response, next) => {
+      const reqPath = req.path.toLowerCase();
+      const baseName = path.basename(reqPath);
+      const isDiscoveryOrAsset =
+        reqPath.startsWith("/.well-known/") || reqPath.startsWith("/assets/");
+      const hasFileExtension = /\.[a-z0-9]{1,8}$/i.test(baseName);
+
+      if (isDiscoveryOrAsset || hasFileExtension) {
+        if (reqPath.endsWith(".json")) {
+          return res
+            .status(404)
+            .type("application/json; charset=utf-8")
+            .json({ error: "Resource not found." });
+        }
+        return res
+          .status(404)
+          .type("text/plain; charset=utf-8")
+          .send("Not found");
+      }
+      next();
+    });
+
     app.get("*", (_req: Request, res: Response) => {
-      res.sendFile(path.join(distPath, "index.html"));
+      const indexPath = path.join(distPath, "index.html");
+      const raw = fs.readFileSync(indexPath);
+      const accept = String(_req.headers["accept-encoding"] || "");
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Vary", "Accept-Encoding");
+      if (accept.includes("br")) {
+        res.setHeader("Content-Encoding", "br");
+        res.send(zlib.brotliCompressSync(raw));
+      } else if (accept.includes("gzip")) {
+        res.setHeader("Content-Encoding", "gzip");
+        res.send(zlib.gzipSync(raw));
+      } else {
+        res.send(raw);
+      }
     });
   }
 

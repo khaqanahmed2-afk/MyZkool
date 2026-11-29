@@ -22,6 +22,12 @@
   }
 }
 
+/* Defer layout/paint work for off-screen landing sections without affecting anchor scroll or CLS */
+.below-fold-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 640px;
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
@@ -62,6 +68,17 @@
   }
   100% {
     transform: rotate(360deg) translateX(var(--orbit-radius, 140px)) rotate(-360deg);
+  }
+}
+
+/* ── Accessible keyboard focus fallback ─────────────────────────────────────*/
+@layer base {
+  a:focus-visible,
+  button:focus-visible,
+  summary:focus-visible,
+  [tabindex]:not([tabindex="-1"]):focus-visible {
+    outline: 2px solid #2563EB;
+    outline-offset: 2px;
   }
 }
 

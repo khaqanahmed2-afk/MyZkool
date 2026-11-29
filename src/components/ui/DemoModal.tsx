@@ -1,5 +1,7 @@
 import React, { useState, useRef } from "react";
+import { Link } from "react-router-dom";
 import { X, CheckCircle2, MessageSquare, ArrowRight, School, Phone, User, MapPin, Mail, AlertCircle } from "lucide-react";
+import { BUSINESS_LEGAL_INFO } from "../../data/businessInfo";
 
 export interface DemoModalProps {
   isOpen: boolean;
@@ -22,6 +24,17 @@ export const DemoModal: React.FC<DemoModalProps> = ({ isOpen, onClose, defaultPl
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
   const isSubmittingRef = useRef(false);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    if (defaultPlan === "Pro") {
+      setStudentCount("800 to 1,800");
+    } else if (defaultPlan === "Custom") {
+      setStudentCount("1,800+");
+    } else if (defaultPlan === "Basic") {
+      setStudentCount("Up to 800");
+    }
+  }, [defaultPlan, isOpen]);
 
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -58,7 +71,7 @@ export const DemoModal: React.FC<DemoModalProps> = ({ isOpen, onClose, defaultPl
       return;
     }
     if (!consentGiven) {
-      setErrorMessage("Please accept the data processing consent required under the DPDP Act.");
+      setErrorMessage("Please accept the demo contact consent to submit your request.");
       return;
     }
     setErrorMessage("");
@@ -190,9 +203,9 @@ export const DemoModal: React.FC<DemoModalProps> = ({ isOpen, onClose, defaultPl
                   <span>Call Us Directly (+91 95559 54854)</span>
                 </a>
                 <div className="text-[11px] text-[#5B6478]">
-                  Or email our founder team directly at{" "}
-                  <a href="mailto:khaqanbuilds@gmail.com" className="text-[#2158E0] font-semibold underline">
-                    khaqanbuilds@gmail.com
+                  Or email our team directly at{" "}
+                  <a href={BUSINESS_LEGAL_INFO.emailHref} className="text-[#2158E0] font-semibold underline">
+                    {BUSINESS_LEGAL_INFO.email}
                   </a>
                 </div>
                 <button
@@ -208,7 +221,7 @@ export const DemoModal: React.FC<DemoModalProps> = ({ isOpen, onClose, defaultPl
               {/* Web3Forms Honeypot field (hidden from real users) */}
               <input type="hidden" name="botcheck" style={{ display: "none" }} />
 
-              {status === "error" && (
+              {(status === "error" || errorMessage) && (
                 <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700 space-y-2" role="alert">
                   <div className="flex items-center gap-2 font-bold text-red-800">
                     <AlertCircle className="w-4 h-4 shrink-0" />
@@ -224,8 +237,8 @@ export const DemoModal: React.FC<DemoModalProps> = ({ isOpen, onClose, defaultPl
                       +91 95559 54854
                     </a>
                     , or email{" "}
-                    <a href="mailto:khaqanbuilds@gmail.com" className="underline font-bold text-blue-800">
-                      khaqanbuilds@gmail.com
+                    <a href={BUSINESS_LEGAL_INFO.emailHref} className="underline font-bold text-blue-800">
+                      {BUSINESS_LEGAL_INFO.email}
                     </a>.
                   </p>
                 </div>
@@ -358,12 +371,12 @@ export const DemoModal: React.FC<DemoModalProps> = ({ isOpen, onClose, defaultPl
                 </div>
               </div>
 
-              {/* DPDP Act 2023 Consent Checkbox */}
+              {/* Demo Contact & Privacy Consent Checkbox */}
               <div className="pt-1">
                 <label className="flex items-start gap-2.5 text-[11px] text-[#5B6478] cursor-pointer select-none">
                   <input
                     type="checkbox"
-                    name="dpdp_consent"
+                    name="demo_contact_consent"
                     value="agreed"
                     required
                     checked={consentGiven}
@@ -371,21 +384,24 @@ export const DemoModal: React.FC<DemoModalProps> = ({ isOpen, onClose, defaultPl
                     className="mt-0.5 rounded text-[#2158E0] focus:ring-[#2158E0] border-[#CBD5E1] cursor-pointer"
                   />
                   <span>
-                    I consent to MyZkool contacting our school representative on WhatsApp/call in accordance with India's <strong>DPDP Act, 2023</strong> and the{" "}
-                    {onOpenPrivacy ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          onOpenPrivacy();
-                        }}
-                        className="text-[#2158E0] underline font-semibold cursor-pointer"
-                      >
-                        Privacy Policy
-                      </button>
-                    ) : (
-                      <span className="text-[#2158E0] underline font-semibold">Privacy Policy</span>
-                    )}
+                    I request MyZkool to contact our school representative on WhatsApp or phone for this demo, as described in the{" "}
+                    <Link
+                      to="/privacy-policy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#1D4ED8] underline font-semibold"
+                    >
+                      Privacy Policy
+                    </Link>{" "}
+                    and{" "}
+                    <Link
+                      to="/terms-of-service"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#1D4ED8] underline font-semibold"
+                    >
+                      Terms of Service
+                    </Link>
                     .
                   </span>
                 </label>

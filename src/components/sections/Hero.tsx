@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Check, ChevronRight } from "lucide-react";
+import { ArrowRight, Check, ChevronRight, Lock } from "lucide-react";
+import { ASSETS } from "../../assets";
 import { FEATURE_PILLS, FEATURE_STRIP_ITEMS } from "../../data/landingData";
 
 export interface HeroProps {
@@ -8,214 +9,218 @@ export interface HeroProps {
 }
 
 export const Hero: React.FC<HeroProps> = ({ onOpenDemo }) => {
-  const [isVisible, setIsVisible] = useState(false);
-  const heroRef = useRef<HTMLElement>(null);
-
-  useEffect(() => {
-    const timer = requestAnimationFrame(() => {
-      setIsVisible(true);
-    });
-    return () => cancelAnimationFrame(timer);
-  }, []);
-
-  const scrollToFeatures = () => {
-    const el = document.getElementById("features") || document.getElementById("how-it-works");
+  const scrollToShowcase = () => {
+    const el =
+      document.getElementById("product-showcase") ||
+      document.getElementById("features") ||
+      document.getElementById("how-it-works");
     if (el) el.scrollIntoView({ behavior: "smooth" });
   };
 
   return (
     <>
       <section
-        ref={heroRef}
-        className="relative pt-10 pb-12 md:pt-14 md:pb-16 lg:pt-16 lg:pb-20 overflow-hidden bg-white"
+        className="relative pt-10 pb-12 md:pt-14 md:pb-16 lg:pt-16 lg:pb-20 bg-gradient-to-b from-[#EFF6FF] via-[#F8FAFF] to-white overflow-hidden"
         aria-label="Hero"
       >
-        {/* Subtle dot-grid background */}
-        <div
-          className="absolute inset-0 pointer-events-none opacity-[0.025]"
-          aria-hidden="true"
-          style={{
-            backgroundImage: "radial-gradient(#2158E0 0.8px, transparent 0.8px)",
-            backgroundSize: "22px 22px",
-          }}
-        />
-
-        {/* Subtle blue glow for depth */}
-        <div
-          className="absolute -top-20 -left-24 w-[480px] h-[440px] rounded-full pointer-events-none blur-3xl opacity-60"
-          aria-hidden="true"
-          style={{ background: "radial-gradient(circle, rgba(33,88,224,0.08) 0%, transparent 70%)" }}
-        />
-        <div
-          className="absolute top-1/4 right-0 w-[550px] h-[550px] rounded-full pointer-events-none blur-3xl opacity-60"
-          aria-hidden="true"
-          style={{ background: "radial-gradient(circle, rgba(33,88,224,0.08) 0%, transparent 65%)" }}
-        />
-
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 xl:gap-12 items-center">
-
-            {/* Left: Marketing Content */}
-            <div
-              className={`lg:col-span-5 xl:col-span-5 space-y-6 lg:space-y-7 transition duration-700 ease-out ${isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6"
-                }`}
-            >
-              {/* Badge */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-10 xl:gap-12 items-center">
+            {/* Left: Primary Value Proposition */}
+            <div className="lg:col-span-5 space-y-6">
               <div
                 id="hero-eyebrow"
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-[#2158E0]/25 text-[#2158E0] text-xs sm:text-[13px] font-semibold shadow-2xs"
+                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-[#2563EB]/20 text-[#1D4ED8] text-xs sm:text-[13px] font-semibold shadow-2xs"
               >
-                <span className="w-2 h-2 rounded-full bg-[#2158E0] animate-pulse" aria-hidden="true" />
-                Complete School Management &amp; Website Platform
+                <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" aria-hidden="true" />
+                <span>School Management ERP &amp; Website Platform</span>
               </div>
 
-              {/* Headline */}
               <h1
                 id="hero-headline"
-                className="text-[2.25rem] sm:text-5xl lg:text-[2.75rem] xl:text-[3.25rem] font-extrabold font-heading leading-[1.12] tracking-tight text-[#0F172A]"
+                className="text-[2.125rem] sm:text-[2.75rem] lg:text-[2.75rem] xl:text-[3.25rem] font-extrabold font-heading leading-[1.12] tracking-tight text-[#0F172A]"
               >
                 One Platform.
                 <br />
                 Your Entire School,
                 <br />
-                <span className="text-[#2158E0]">Simplified.</span>
+                <span className="text-[#2563EB]">Simplified.</span>
               </h1>
 
-              {/* Supporting text */}
               <p
                 id="hero-subhead"
-                className="text-base sm:text-[17px] text-[#475569] leading-[1.75] max-w-[480px]"
+                className="text-base sm:text-[17px] text-[#475569] leading-relaxed max-w-[490px]"
               >
-                Manage your school, connect with parents, and grow your digital presence, all from one powerful platform.
+                Unify student records, fee collection, daily attendance,
+                transport, and your official school website inside one clean cloud
+                workspace built for Indian K-12 schools.
               </p>
 
-              {/* Core Module Pills */}
-              <div className="space-y-2.5">
-                <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">
-                  Core Modules
+              {/* Core Module Indicators */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#64748B]">
+                  Implemented Core Modules
                 </p>
-                <ul className="flex flex-wrap gap-2 p-0 m-0 list-none" id="hero-feature-pills">
+                <ul
+                  className="flex flex-wrap gap-2 p-0 m-0 list-none"
+                  id="hero-feature-pills"
+                >
                   {FEATURE_PILLS.map((pill) => {
                     const Icon = pill.icon;
                     return (
                       <li
                         key={pill.label}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-700 text-xs font-medium shadow-2xs hover:border-[#2158E0]/40 hover:shadow-xs transition cursor-default"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E2E8F0] text-[#0F172A] text-xs font-medium shadow-2xs"
                       >
-                        <span className={`${pill.bg} p-0.5 rounded-full`}>
-                          <Icon className={`w-3 h-3 ${pill.color} shrink-0`} aria-hidden="true" />
+                        <span className={`${pill.bg} p-1 rounded-full`}>
+                          <Icon
+                            className={`w-3 h-3 ${pill.color} shrink-0`}
+                            aria-hidden="true"
+                          />
                         </span>
-                        {pill.label}
+                        <span>{pill.label}</span>
                       </li>
                     );
                   })}
                 </ul>
               </div>
 
-              {/* CTA Buttons */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              {/* Primary & Secondary CTAs */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
                 <button
+                  type="button"
                   onClick={onOpenDemo}
                   id="hero-primary-cta"
-                  className="inline-flex items-center justify-center gap-2 px-7 py-3.5 text-[15px] font-semibold text-white bg-[#2158E0] hover:bg-[#1A47B8] rounded-xl shadow-md shadow-[#2158E0]/20 hover:shadow-lg hover:shadow-[#2158E0]/30 active:scale-[0.98] transition duration-200 cursor-pointer group"
+                  className="inline-flex items-center justify-center gap-2 px-7 py-3.5 text-[15px] font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl shadow-sm shadow-[#2563EB]/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] transition-colors cursor-pointer"
                 >
-                  Book a Demo
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" aria-hidden="true" />
+                  <span>Book a Free Demo</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </button>
 
                 <button
-                  onClick={scrollToFeatures}
+                  type="button"
+                  onClick={scrollToShowcase}
                   id="hero-secondary-cta"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 text-[15px] font-semibold text-[#2158E0] bg-white border-2 border-[#2158E0] hover:bg-[#2158E0]/5 rounded-xl active:scale-[0.98] transition duration-200 cursor-pointer group"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 text-[15px] font-semibold text-[#2563EB] bg-white border border-[#2563EB] hover:bg-[#EFF6FF] rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] transition-colors cursor-pointer"
                 >
-                  Explore MyZkool
-                  <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" aria-hidden="true" />
+                  <span>Explore MyZkool</span>
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
 
-              {/* Register School subtle CTA */}
-              <div className="pt-0.5">
-                <p className="text-xs sm:text-[13px] text-[#5B6478]">
-                  Ready to get started?{" "}
-                  <Link
-                    to="/register"
-                    id="hero-register-link"
-                    className="font-semibold text-[#2158E0] hover:text-[#1A47B8] hover:underline inline-flex items-center gap-1 transition-colors"
-                  >
-                    <span>Register your school</span>
-                    <span aria-hidden="true">&rarr;</span>
-                  </Link>
-                </p>
-              </div>
+              {/* School Registration Link */}
+              <p className="text-xs sm:text-[13px] text-[#475569]">
+                Ready to get started?{" "}
+                <Link
+                  to="/register"
+                  id="hero-register-link"
+                  className="font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded"
+                >
+                  <span>Register your school</span>
+                  <span aria-hidden="true">&rarr;</span>
+                </Link>
+              </p>
 
-              {/* Trust points */}
-              <div className="flex flex-wrap items-center gap-y-2.5 gap-x-5 text-[13px] text-[#475569] font-medium">
-                {["No setup fee", "Easy to use", "Dedicated support"].map((point) => (
+              {/* Key Highlights */}
+              <div className="flex flex-wrap items-center gap-y-2 gap-x-5 text-[13px] text-[#475569] font-medium pt-1">
+                {[
+                  "14-day free trial",
+                  "No setup fee",
+                  "Guided onboarding",
+                ].map((point) => (
                   <div key={point} className="flex items-center gap-1.5">
-                    <span className="w-5 h-5 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
-                      <Check className="w-3 h-3 text-emerald-600 stroke-[2.5]" aria-hidden="true" />
+                    <span className="w-5 h-5 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                      <Check
+                        className="w-3 h-3 text-emerald-700 stroke-[2.5]"
+                        aria-hidden="true"
+                      />
                     </span>
-                    {point}
+                    <span>{point}</span>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Right: Product Showcase Image */}
-            <div
-              className={`lg:col-span-7 xl:col-span-7 flex items-center justify-center lg:justify-end transition duration-700 ease-out delay-150 ${isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6"
-                }`}
-            >
-              <div className="relative w-full max-w-[720px] xl:max-w-[780px] flex items-center justify-center">
-                {/* Clean soft ambient glow behind the mockup */}
-                <div
-                  className="absolute inset-0 rounded-3xl pointer-events-none -z-10 blur-3xl opacity-50 scale-95"
-                  style={{
-                    background: "radial-gradient(ellipse at 50% 50%, rgba(33,88,224,0.12) 0%, rgba(99,102,241,0.04) 50%, transparent 70%)",
-                  }}
-                  aria-hidden="true"
-                />
+            {/* Right: Authentic Product Visual inside Crisp Browser Window */}
+            <div className="lg:col-span-7 flex items-center justify-center lg:justify-end">
+              <div className="w-full max-w-[740px] rounded-2xl overflow-hidden border border-[#E2E8F0] bg-white shadow-xl shadow-slate-900/8">
+                {/* Browser Chrome Bar */}
+                <div className="flex items-center justify-between px-4 py-2.5 bg-[#F8FAFC] border-b border-[#E2E8F0]">
+                  <div className="flex items-center gap-1.5" aria-hidden="true">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#FCA5A5]" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#FCD34D]" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#86EFAC]" />
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-white border border-[#E2E8F0] text-[11px] font-medium text-[#64748B]">
+                    <Lock className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                    <span>app.myzkool.in</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#2563EB] hidden sm:inline">
+                    School Portal
+                  </span>
+                </div>
 
-                {/* Main Product Mockup Image */}
                 <picture>
-                  <source srcSet="/hero-laptop.webp" type="image/webp" />
+                  <source
+                    type="image/avif"
+                    srcSet={`${ASSETS.LANDING.HERO_MOBILE_480_AVIF} 480w, ${ASSETS.LANDING.HERO_MOBILE_720_AVIF} 720w, ${ASSETS.LANDING.HERO_AVIF} 1024w`}
+                    sizes="(max-width: 640px) 92vw, (max-width: 1024px) 90vw, 720px"
+                  />
+                  <source
+                    type="image/webp"
+                    srcSet={`${ASSETS.LANDING.HERO_MOBILE_480} 480w, ${ASSETS.LANDING.HERO_MOBILE} 640w, ${ASSETS.LANDING.HERO_MOBILE_720} 720w, ${ASSETS.LANDING.HERO} 1024w`}
+                    sizes="(max-width: 640px) 92vw, (max-width: 1024px) 90vw, 720px"
+                  />
                   <img
-                    src="/hero-laptop.png"
-                    alt="MyZkool School Management Platform and Parent App preview"
-                    className="w-full h-auto object-contain drop-shadow-[0_20px_45px_rgba(15,23,42,0.12)] rounded-xl select-none"
-                    width={1517}
-                    height={1037}
+                    src={ASSETS.LANDING.HERO}
+                    alt="MyZkool school management platform preview featuring Student Management, Attendance, and Fee Management interfaces"
+                    className="w-full h-auto block object-cover"
+                    width={1024}
+                    height={703}
                     loading="eager"
                     decoding="async"
+                    fetchPriority="high"
                   />
                 </picture>
               </div>
             </div>
-
           </div>
         </div>
       </section>
 
-      {/* FEATURE STRIP */}
-      <div className="w-full bg-[#EEF3FD] border-t border-[#D8E4F8] border-b" aria-label="Core feature overview">
+      {/* Core Operational Pillar Strip */}
+      <div
+        className="w-full bg-[#EFF6FF] border-t border-b border-[#DBEAFE]"
+        aria-label="Core feature overview"
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-[#C8D8F2]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[#DBEAFE]">
             {FEATURE_STRIP_ITEMS.map((item) => {
               const Icon = item.icon;
               return (
                 <div
                   key={item.num}
-                  className="flex flex-col gap-3 px-5 py-7 group hover:bg-[#E4ECFB] transition-colors duration-200"
+                  className="flex flex-col gap-2.5 px-5 py-6 hover:bg-[#E0ECFF]/60 transition-colors duration-200"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className={`w-9 h-9 rounded-xl ${item.iconBg} flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform`}>
-                      <Icon className={`w-4.5 h-4.5 ${item.iconColor}`} aria-hidden="true" />
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className={`w-8 h-8 rounded-lg ${item.iconBg} border border-white flex items-center justify-center shrink-0 shadow-2xs`}
+                    >
+                      <Icon
+                        className={`w-4 h-4 ${item.iconColor}`}
+                        aria-hidden="true"
+                      />
                     </div>
-                    <span className="text-[11px] font-bold text-[#2158E0] tracking-wider">{item.num}</span>
+                    <span className="text-[11px] font-bold text-[#2563EB] tracking-wider">
+                      {item.num}
+                    </span>
                   </div>
                   <div>
-                    <h3 className="text-[13px] font-bold text-[#0F172A] mb-1">{item.title}</h3>
-                    <p className="text-[12px] text-[#475569] leading-relaxed">{item.desc}</p>
+                    <h2 className="text-[13px] font-bold text-[#0F172A] mb-0.5">
+                      {item.title}
+                    </h2>
+                    <p className="text-xs text-[#475569] leading-relaxed">
+                      {item.desc}
+                    </p>
                   </div>
                 </div>
               );
