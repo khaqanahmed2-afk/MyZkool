@@ -27,6 +27,24 @@ export const StudentWizardStep8Fee: React.FC<Step8Props> = ({
   const [structures, setStructures] = useState<FeeStructure[]>([]);
   const [loading, setLoading] = useState(false);
 
+  // ── Previous Year Balance local display state ──────────────────────────────
+  // We keep a *string* representation so the user can freely delete digits,
+  // type a fresh number, and see leading-zero prevention – without the numeric
+  // controlled-input immediately snapping back to 0 on every keystroke.
+  const [balanceDisplay, setBalanceDisplay] = useState<string>(
+    () => String(fee.previous_year_balance_rupees ?? 0)
+  );
+
+  // Keep display in sync when the parent resets the wizard (e.g. "Save Draft")
+  const prevExternalBalance = useRef(fee.previous_year_balance_rupees);
+  useEffect(() => {
+    const ext = fee.previous_year_balance_rupees ?? 0;
+    if (ext !== prevExternalBalance.current) {
+      prevExternalBalance.current = ext;
+      setBalanceDisplay(String(ext));
+    }
+  }, [fee.previous_year_balance_rupees]);
+
   const feeStructureIdRef = useRef(fee.fee_structure_id);
   const onChangeRef = useRef(onChange);
   const onLoadedRef = useRef(onFeeStructuresLoaded);
@@ -171,19 +189,42 @@ export const StudentWizardStep8Fee: React.FC<Step8Props> = ({
               </div>
               <input
                 id="previous-year-balance"
-                type="number"
-                min="0"
-                step="1"
-                value={fee.previous_year_balance_rupees ?? 0}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={balanceDisplay}
                 onChange={(e) => {
                   const raw = e.target.value;
+
+                  // Allow completely empty field while user is mid-edit
                   if (raw === "") {
-                    onChange({ previous_year_balance_rupees: 0 });
+                    setBalanceDisplay("");
+                    // Don't commit yet – let onBlur default to 0
                     return;
                   }
-                  const num = Number(raw);
-                  if (!Number.isNaN(num)) {
-                    onChange({ previous_year_balance_rupees: Math.max(0, num) });
+
+                  // Strip any non-digit characters
+                  const digitsOnly = raw.replace(/\D/g, "");
+                  if (digitsOnly === "") return;
+
+                  // Prevent leading zeros (e.g. "05000" → "5000"),
+                  // but allow a bare "0" so the user can type from scratch
+                  const normalised =
+                    digitsOnly.length > 1 && digitsOnly[0] === "0"
+                      ? digitsOnly.replace(/^0+/, "") || "0"
+                      : digitsOnly;
+
+                  const num = Number(normalised);
+                  if (!Number.isNaN(num) && num >= 0) {
+                    setBalanceDisplay(normalised);
+                    onChange({ previous_year_balance_rupees: num });
+                  }
+                }}
+                onBlur={() => {
+                  // Default to 0 if the field was left completely empty
+                  if (balanceDisplay === "" || balanceDisplay === undefined) {
+                    setBalanceDisplay("0");
+                    onChange({ previous_year_balance_rupees: 0 });
                   }
                 }}
                 placeholder="0"
