@@ -1096,6 +1096,7 @@ interface PaymentReviewModalProps {
   bankName?: string;
   paymentDate: string;
   amountRupees: string;
+  appliedAdvanceCreditPaise?: number;
 }
 
 export const PaymentReviewModal: React.FC<PaymentReviewModalProps> = ({
@@ -1112,8 +1113,11 @@ export const PaymentReviewModal: React.FC<PaymentReviewModalProps> = ({
   bankName,
   paymentDate,
   amountRupees,
+  appliedAdvanceCreditPaise = 0,
 }) => {
   if (!isOpen) return null;
+  const cashPaise = Math.max(0, Math.round((Number(amountRupees) || 0) * 100));
+  const totalSettlementPaise = cashPaise + appliedAdvanceCreditPaise;
 
   return (
     <div className="fixed inset-0 z-60 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
@@ -1160,10 +1164,26 @@ export const PaymentReviewModal: React.FC<PaymentReviewModalProps> = ({
             <span className="text-gray-500">Payment Date:</span>
             <span className="font-medium text-gray-700">{paymentDate}</span>
           </div>
+          {appliedAdvanceCreditPaise > 0 && (
+            <>
+              <div className="flex justify-between py-1 border-b border-gray-100">
+                <span className="text-gray-500">Cash / Mode Payment:</span>
+                <span className="font-semibold text-gray-800">
+                  ₹{(cashPaise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-gray-100">
+                <span className="text-purple-700 font-medium">Advance Credit Applied:</span>
+                <span className="font-semibold text-purple-700">
+                  ₹{(appliedAdvanceCreditPaise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              </div>
+            </>
+          )}
           <div className="flex justify-between py-2 text-sm font-bold">
-            <span className="text-gray-800">Total Collection:</span>
+            <span className="text-gray-800">{appliedAdvanceCreditPaise > 0 ? "Total Settlement:" : "Total Collection:"}</span>
             <span className="text-[#2563EB] text-base">
-              ₹{Number(amountRupees || 0).toLocaleString("en-IN")}
+              ₹{(totalSettlementPaise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
           </div>
         </div>

@@ -184,10 +184,10 @@ export default function FeeSettingsPage() {
   // Edit School Info Modal State (Central Authoritative Profile)
   const [isEditSchoolModalOpen, setIsEditSchoolModalOpen] = useState(false);
   const [schoolEditForm, setSchoolEditForm] = useState({
-    name: authSchool?.name || "Peace Convent School",
-    address: authSchool?.address || "Near Main Road, Mawai, Uttar Pradesh - 222001",
-    phone: authSchool?.contact_phone || authSchool?.phone || "+91 98765 43210",
-    email: authSchool?.official_email || authSchool?.email || "info@peaceconvent.edu.in",
+    name: authSchool?.name || "",
+    address: authSchool?.address || "",
+    phone: authSchool?.contact_phone || authSchool?.phone || "",
+    email: authSchool?.official_email || authSchool?.email || "",
     logo_url: authSchool?.logo_url || null,
   });
   const [savingSchoolInfo, setSavingSchoolInfo] = useState(false);
@@ -243,10 +243,10 @@ export default function FeeSettingsPage() {
 
       // Initialize authoritative school profile form
       setSchoolEditForm({
-        name: authSchool?.name || "Peace Convent School",
-        address: authSchool?.address || "Near Main Road, Mawai, Uttar Pradesh - 222001",
-        phone: authSchool?.contact_phone || authSchool?.phone || "+91 98765 43210",
-        email: authSchool?.official_email || authSchool?.email || "info@peaceconvent.edu.in",
+        name: authSchool?.name || "",
+        address: authSchool?.address || "",
+        phone: authSchool?.contact_phone || authSchool?.phone || "",
+        email: authSchool?.official_email || authSchool?.email || "",
         logo_url: authSchool?.logo_url || fetchedSettings.logo_url || null,
       });
 
@@ -410,15 +410,15 @@ export default function FeeSettingsPage() {
   // Authoritative School details for templates
   const schoolBranding = useMemo(() => {
     return {
-      name: schoolEditForm.name || authSchool?.name || "PEACE CONVENT SCHOOL",
-      address: schoolEditForm.address || authSchool?.address || "Behind Abdul Hameed Memorial Inter College, Mawai, Ayodhya, Uttar Pradesh – 224117, India",
-      phone: schoolEditForm.phone || authSchool?.contact_phone || "8400404002",
-      email: schoolEditForm.email || authSchool?.official_email || "myzkool.official@gmail.com",
+      name: schoolEditForm.name || authSchool?.name || "School Name",
+      address: schoolEditForm.address || authSchool?.address || "",
+      phone: schoolEditForm.phone || authSchool?.contact_phone || "",
+      email: schoolEditForm.email || authSchool?.official_email || "",
       logo_url: settings?.logo_url || schoolEditForm.logo_url || authSchool?.logo_url || null,
       signature_url: settings?.signature_url || null,
       signatory_name: settings?.signatory_name || "Principal",
       signatory_designation: settings?.signatory_designation || "Principal",
-      upi_id: "peaceconvent@upi",
+      upi_id: (authSchool as any)?.upi_id || "",
     };
   }, [schoolEditForm, authSchool, settings]);
 

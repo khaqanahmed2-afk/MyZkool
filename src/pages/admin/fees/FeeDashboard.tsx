@@ -24,9 +24,6 @@ import {
   CheckCircle2,
   Clock,
   ArrowRight,
-  TrendingUp,
-  TrendingDown,
-  FileCheck2,
   Grid3X3,
   X,
   ChevronRight,
@@ -51,9 +48,13 @@ import {
   getFeeDashboardMetrics,
   getDashboardRecentCollections,
   getDashboardTopPendingDues,
+  formatIndianAxisRupees,
+  computeNiceAxisScale,
+  computeReconciledPercentages,
   type DashboardMetricsResult,
   type DashboardRecentTransaction,
   type DashboardTopPendingDue,
+  type MonthlyTrendPoint,
 } from "../../../services/feeDashboardService";
 import { getReceiptById } from "../../../services/collectionService";
 import { getFeeHeads, getFeeTerms, getFeeStructures, getFeeSettings } from "../../../services/feeSetupService";
@@ -94,200 +95,321 @@ function formatDateFull(dateStr: string): string {
   }
 }
 
-// ─── Interactive Collection Bar Chart ─────────────────────────────────────────
-
-interface ChartHoverState {
-  index: number;
-  label: string;
-  collectedPaise: number;
-  billedPaise: number;
-  x: number;
-  y: number;
-}
+// ─── Grouped Bar Chart: Collection Overview ───────────────────────────────────
 
 function CollectionBarChart({
   data,
   loading,
+  error,
+  onRetry,
+  dateRangeFilter,
 }: {
-  data: Array<{ month: string; label: string; collectedPaise: number; billedPaise: number }>;
+  data: MonthlyTrendPoint[];
   loading: boolean;
+  error?: string | null;
+  onRetry?: () => void;
+  dateRangeFilter?: "all" | "this_month" | "last_30_days";
 }) {
-  const [hovered, setHovered] = useState<ChartHoverState | null>(null);
+  const [activeIdx, setActiveIdx] = useState<number | null>(null);
 
   if (loading) {
     return (
-      <div className="flex items-end gap-2 h-44 px-3 pt-6">
-        {Array.from({ length: 12 }).map((_, i) => (
-          <div
-            key={i}
-            className="flex-1 bg-slate-100 animate-pulse rounded-t"
-            style={{ height: `${25 + ((i * 13) % 70)}%` }}
-          />
-        ))}
+      <div className="flex flex-col justify-between h-[260px] pt-4" aria-busy="true" aria-label="Loading collection chart">
+        <div className="flex items-end gap-2.5 h-[205px] pl-12 pr-2">
+          {Array.from({ length: 12 }).map((_, i) => (
+            <div key={i} className="flex-1 flex items-end justify-center gap-1 h-full">
+              <div
+                className="flex-1 max-w-[14px] bg-blue-100/80 animate-pulse rounded-t"
+                style={{ height: `${30 + ((i * 19) % 60)}%` }}
+              />
+              <div
+                className="flex-1 max-w-[14px] bg-emerald-100/80 animate-pulse rounded-t"
+                style={{ height: `${18 + ((i * 13) % 45)}%` }}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="flex gap-2 pl-12 pr-2">
+          {Array.from({ length: 12 }).map((_, i) => (
+            <div key={i} className="flex-1 h-3 bg-slate-100 animate-pulse rounded" />
+          ))}
+        </div>
       </div>
     );
   }
 
-  const maxPaise = Math.max(
-    ...data.map((d) => Math.max(d.collectedPaise, d.billedPaise)),
-    100000 // minimum 1,000 INR scale for aesthetics
-  );
+  if (error) {
+    return (
+      <div className="h-[260px] flex flex-col items-center justify-center text-center px-4 bg-red-50/40 rounded-xl border border-red-100">
+        <AlertTriangle className="w-6 h-6 text-red-500 mb-2" />
+        <p className="text-xs font-semibold text-red-800">Unable to load collection trend</p>
+        <p className="text-[11px] text-red-600 mt-0.5 max-w-xs">{error}</p>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-red-200 rounded-lg text-xs font-semibold text-red-700 hover:bg-red-50 transition cursor-pointer"
+          >
+            <RefreshCw className="w-3 h-3" /> Retry
+          </button>
+        )}
+      </div>
+    );
+  }
 
-  const chartH = 150;
-  const labelH = 22;
-  const barW = 20;
-  const gap = 12;
-  const leftPad = 48;
-  const totalW = leftPad + data.length * (barW + gap) - gap + 16;
+  const hasAnyValues = data.some((d) => d.billedPaise > 0 || d.collectedPaise > 0);
+  if (data.length === 0 || !hasAnyValues) {
+    return (
+      <div className="h-[260px] flex flex-col items-center justify-center text-center px-4 bg-slate-50/60 rounded-xl border border-dashed border-slate-200">
+        <BarChart3 className="w-7 h-7 text-slate-300 mb-2" />
+        <p className="text-xs font-semibold text-slate-700">No billing or collection activity</p>
+        <p className="text-[11px] text-slate-500 mt-0.5">
+          {dateRangeFilter && dateRangeFilter !== "all"
+            ? "No dues or receipts fall within the selected date range."
+            : "Monthly billed fees and collected receipts will appear here once recorded."}
+        </p>
+      </div>
+    );
+  }
 
-  // Adaptive scale computation
-  const maxRupees = maxPaise / 100;
-  const magnitude = Math.pow(10, Math.floor(Math.log10(maxRupees || 1)));
-  const yMax = Math.ceil(maxRupees / magnitude) * magnitude || 1000;
-
-  const formatY = (v: number) => {
-    if (v >= 10000000) return `${(v / 10000000).toFixed(1)}Cr`;
-    if (v >= 100000) return `${(v / 100000).toFixed(1)}L`;
-    if (v >= 1000) return `${(v / 1000).toFixed(0)}k`;
-    return `${v}`;
-  };
-
-  const yTicks = [0, 0.25, 0.5, 0.75, 1];
+  const todayIST = getTodayIST();
+  const curMonthKey = todayIST.slice(0, 7);
+  const maxPaise = Math.max(...data.map((d) => Math.max(d.billedPaise, d.collectedPaise)), 0);
+  const { yMaxRupees, ticks } = computeNiceAxisScale(maxPaise);
+  const yTicksDesc = [...ticks].reverse();
+  const hasFutureMonths = data.some((d) => d.isFuture ?? d.month > curMonthKey);
 
   return (
-    <div className="relative w-full overflow-x-auto">
-      <svg
-        viewBox={`0 0 ${totalW} ${chartH + labelH + 16}`}
-        className="w-full select-none"
-        style={{ minWidth: `${Math.max(totalW, 320)}px`, maxHeight: "210px" }}
-        onMouseLeave={() => setHovered(null)}
-      >
-        {/* Y Gridlines and Labels */}
-        {yTicks.map((t, i) => {
-          const y = chartH - t * chartH + 8;
-          return (
-            <g key={i}>
-              <line
-                x1={leftPad}
-                y1={y}
-                x2={totalW - 8}
-                y2={y}
-                stroke="#F1F5F9"
-                strokeWidth={1}
-                strokeDasharray={t > 0 && t < 1 ? "2,2" : undefined}
-              />
-              <text
-                x={leftPad - 6}
-                y={y + 3}
-                textAnchor="end"
-                fontSize={9}
-                fill="#94A3B8"
-                fontWeight="500"
+    <div className="w-full flex flex-col justify-between" onMouseLeave={() => setActiveIdx(null)}>
+      <div className="relative w-full overflow-x-auto pb-1">
+        <div className="min-w-[460px] w-full flex gap-2 pt-3">
+          {/* Y-Axis Labels Column */}
+          <div className="relative w-12 sm:w-14 shrink-0 h-[212px] select-none" aria-hidden="true">
+            {yTicksDesc.map((tickRupees, idx) => (
+              <span
+                key={tickRupees}
+                style={{ top: `${(idx / 4) * 100}%` }}
+                className="absolute right-1 -translate-y-1/2 text-[10px] font-medium text-slate-400 leading-none tabular-nums"
               >
-                ₹{formatY(Math.round(t * yMax))}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Month Bars */}
-        {data.map((d, i) => {
-          const x = leftPad + i * (barW + gap);
-          const collH = yMax > 0 ? (d.collectedPaise / 100 / yMax) * chartH : 0;
-          const isCurrentMonth = i === data.length - 1;
-
-          return (
-            <g
-              key={d.month}
-              className="cursor-pointer group"
-              onMouseEnter={() =>
-                setHovered({
-                  index: i,
-                  label: d.label,
-                  collectedPaise: d.collectedPaise,
-                  billedPaise: d.billedPaise,
-                  x: x + barW / 2,
-                  y: chartH - collH + 8,
-                })
-              }
-            >
-              {/* Subtle hover background highlight column */}
-              <rect
-                x={x - gap / 4}
-                y={8}
-                width={barW + gap / 2}
-                height={chartH}
-                fill="#F8FAFC"
-                className="opacity-0 group-hover:opacity-100 transition-opacity"
-                rx={4}
-              />
-
-              {/* Billed background indicator (if billed exists) */}
-              {d.billedPaise > d.collectedPaise && (
-                <rect
-                  x={x}
-                  y={chartH - (d.billedPaise / 100 / yMax) * chartH + 8}
-                  width={barW}
-                  height={(d.billedPaise / 100 / yMax) * chartH}
-                  fill="#DBEAFE"
-                  rx={3}
-                  opacity={0.7}
-                />
-              )}
-
-              {/* Realized Collected Bar */}
-              {collH > 0 ? (
-                <rect
-                  x={x}
-                  y={chartH - collH + 8}
-                  width={barW}
-                  height={collH}
-                  fill={isCurrentMonth ? "#2563EB" : "#10B981"}
-                  rx={3}
-                  className="transition-all duration-300"
-                />
-              ) : (
-                /* Subtle baseline dot for 0 collection */
-                <circle cx={x + barW / 2} cy={chartH + 6} r={2} fill="#CBD5E1" />
-              )}
-
-              {/* X Month Label */}
-              <text
-                x={x + barW / 2}
-                y={chartH + labelH + 4}
-                textAnchor="middle"
-                fontSize={9.5}
-                fontWeight={isCurrentMonth ? "700" : "500"}
-                fill={isCurrentMonth ? "#1E293B" : "#64748B"}
-              >
-                {d.label}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-
-      {/* Floating Tooltip */}
-      {hovered && (
-        <div
-          className="absolute z-20 pointer-events-none transform -translate-x-1/2 -translate-y-full bg-slate-900/95 text-white px-3 py-2 rounded-xl shadow-xl text-xs space-y-1 backdrop-blur-xs border border-slate-800 animate-in fade-in zoom-in-95 duration-150"
-          style={{
-            left: `${(hovered.x / totalW) * 100}%`,
-            top: `${Math.max(10, (hovered.y / (chartH + labelH + 16)) * 100)}%`,
-          }}
-        >
-          <p className="font-semibold text-slate-200 border-b border-slate-700/80 pb-1 text-[11px]">
-            {hovered.label} Collections
-          </p>
-          <div className="flex items-center justify-between gap-4 pt-0.5">
-            <span className="text-emerald-400 font-medium">Collected:</span>
-            <span className="font-bold tabular-nums text-white">{fmt(hovered.collectedPaise)}</span>
+                {formatIndianAxisRupees(tickRupees)}
+              </span>
+            ))}
           </div>
-          {hovered.billedPaise > 0 && (
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-blue-300 font-medium">Billed:</span>
-              <span className="font-semibold tabular-nums text-slate-300">{fmt(hovered.billedPaise)}</span>
+
+          {/* Plot Canvas + X-Axis Labels */}
+          <div className="flex-1 min-w-0">
+            <div className="relative h-[212px] border-b border-slate-200">
+              {/* Horizontal Gridlines (strictly aligned with Y-axis tick centers) */}
+              <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
+                {yTicksDesc.map((tickRupees, idx) => (
+                  <div
+                    key={tickRupees}
+                    style={{ top: `${(idx / 4) * 100}%` }}
+                    className={`absolute left-0 right-0 ${
+                      idx === yTicksDesc.length - 1
+                        ? "border-t border-transparent"
+                        : "border-t border-dashed border-slate-100"
+                    }`}
+                  />
+                ))}
+              </div>
+
+              {/* Grouped Month Columns */}
+              <div
+                className="relative z-10 grid h-full gap-1 sm:gap-1.5"
+                style={{ gridTemplateColumns: `repeat(${data.length}, minmax(0, 1fr))` }}
+                role="list"
+                aria-label="Monthly billed fees and actual collections"
+              >
+                {data.map((d, i) => {
+                  const isFuture = d.isFuture ?? d.month > curMonthKey;
+                  const isCurrent = d.isCurrent ?? d.month === curMonthKey;
+                  const inRange = d.inDateRange !== false;
+                  const billedPctH = yMaxRupees > 0 ? Math.min(100, (d.billedPaise / 100 / yMaxRupees) * 100) : 0;
+                  const collPctH = yMaxRupees > 0 ? Math.min(100, (d.collectedPaise / 100 / yMaxRupees) * 100) : 0;
+                  const collRatioPct =
+                    d.billedPaise > 0
+                      ? Math.round((d.collectedPaise / d.billedPaise) * 1000) / 10
+                      : d.collectedPaise > 0
+                      ? 100
+                      : 0;
+                  const displayFullLabel = d.fullLabel || d.label;
+                  const isHovered = activeIdx === i;
+
+                  const tooltipAlignClass =
+                    i <= 1
+                      ? "left-0 translate-x-0"
+                      : i >= data.length - 2
+                      ? "right-0 translate-x-0"
+                      : "left-1/2 -translate-x-1/2";
+
+                  return (
+                    <div
+                      key={d.month}
+                      role="listitem"
+                      tabIndex={0}
+                      aria-label={`${displayFullLabel}${isFuture ? " (Upcoming)" : isCurrent ? " (Current)" : ""}: Billed ${fmt(d.billedPaise)}, Collected ${fmt(d.collectedPaise)}, Collection rate ${d.billedPaise > 0 ? `${collRatioPct}%` : "N/A"}`}
+                      onMouseEnter={() => setActiveIdx(i)}
+                      onFocus={() => setActiveIdx(i)}
+                      onBlur={() => setActiveIdx((prev) => (prev === i ? null : prev))}
+                      className={`relative h-full flex items-end justify-center px-0.5 rounded-t-lg outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/40 cursor-pointer transition-colors ${
+                        isHovered
+                          ? "bg-slate-100/80"
+                          : isCurrent
+                          ? "bg-blue-50/40"
+                          : isFuture
+                          ? "bg-slate-50/60"
+                          : ""
+                      } ${!inRange && dateRangeFilter && dateRangeFilter !== "all" ? "opacity-35" : ""}`}
+                    >
+                      {/* Side-by-side Grouped Bars: Billed (Left) & Collected (Right) */}
+                      <div className="w-full h-full flex items-end justify-center gap-[2px] sm:gap-[3px]">
+                        {/* Bar 1: Billed Fees */}
+                        <div className="flex-1 max-w-[14px] h-full flex items-end">
+                          {d.billedPaise > 0 ? (
+                            <div
+                              className={`w-full rounded-t-sm transition-colors ${
+                                isFuture
+                                  ? "bg-[#DBEAFE] border border-dashed border-[#60A5FA]/80"
+                                  : isHovered
+                                  ? "bg-[#60A5FA]"
+                                  : "bg-[#93C5FD]"
+                              }`}
+                              style={{ height: `${Math.max(2, billedPctH)}%` }}
+                            />
+                          ) : (
+                            <div className="w-full h-[2px] rounded-full bg-slate-200/70" />
+                          )}
+                        </div>
+
+                        {/* Bar 2: Actual Collections */}
+                        <div className="flex-1 max-w-[14px] h-full flex items-end">
+                          {d.collectedPaise > 0 ? (
+                            <div
+                              className={`w-full rounded-t-sm transition-colors ${
+                                isHovered ? "bg-[#059669]" : "bg-[#10B981]"
+                              }`}
+                              style={{ height: `${Math.max(2, collPctH)}%` }}
+                            />
+                          ) : (
+                            <div className="w-full h-[2px] rounded-full bg-slate-200/70" />
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Accessible Floating Tooltip */}
+                      {isHovered && (
+                        <div
+                          role="tooltip"
+                          className={`absolute top-1 z-30 pointer-events-none w-48 bg-slate-900/95 text-white px-3 py-2.5 rounded-xl shadow-xl text-xs border border-slate-700/80 ${tooltipAlignClass}`}
+                        >
+                          <div className="flex items-center justify-between gap-2 border-b border-slate-700/80 pb-1.5 mb-1.5">
+                            <span className="font-semibold text-slate-100 text-[11px]">{displayFullLabel}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${
+                                isFuture
+                                  ? "bg-slate-700 text-slate-300"
+                                  : isCurrent
+                                  ? "bg-blue-500/25 text-blue-300"
+                                  : "bg-emerald-500/20 text-emerald-300"
+                              }`}
+                            >
+                              {isFuture ? "Upcoming" : isCurrent ? "Current" : "Completed"}
+                            </span>
+                          </div>
+                          <div className="space-y-1 text-[11px]">
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="flex items-center gap-1.5 text-blue-300">
+                                <span className="w-2 h-2 rounded-xs bg-[#93C5FD]" /> Billed
+                              </span>
+                              <span className="font-semibold tabular-nums text-white">{fmt(d.billedPaise)}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="flex items-center gap-1.5 text-emerald-300">
+                                <span className="w-2 h-2 rounded-xs bg-[#10B981]" /> Collected
+                              </span>
+                              <span className="font-semibold tabular-nums text-white">{fmt(d.collectedPaise)}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-800">
+                              <span className="text-slate-400">Collection Rate</span>
+                              <span className="font-bold tabular-nums text-slate-100">
+                                {d.billedPaise > 0
+                                  ? `${collRatioPct}%`
+                                  : d.collectedPaise > 0
+                                  ? "Advance"
+                                  : "—"}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
+
+            {/* X-Axis Month Labels */}
+            <div
+              className="grid gap-1 sm:gap-1.5 pt-2"
+              style={{ gridTemplateColumns: `repeat(${data.length}, minmax(0, 1fr))` }}
+            >
+              {data.map((d, i) => {
+                const isFuture = d.isFuture ?? d.month > curMonthKey;
+                const isCurrent = d.isCurrent ?? d.month === curMonthKey;
+                const inRange = d.inDateRange !== false;
+                const yearNum = d.month?.slice(2, 4);
+                const prevYearNum = i > 0 ? data[i - 1].month?.slice(2, 4) : yearNum;
+                const showYearTag = i === 0 || yearNum !== prevYearNum;
+
+                return (
+                  <div
+                    key={d.month}
+                    className={`text-center leading-tight select-none ${
+                      !inRange && dateRangeFilter && dateRangeFilter !== "all" ? "opacity-35" : ""
+                    }`}
+                  >
+                    <span
+                      className={`block text-[10.5px] ${
+                        isCurrent
+                          ? "font-bold text-[#2563EB]"
+                          : isFuture
+                          ? "font-medium text-slate-400"
+                          : "font-medium text-slate-600"
+                      }`}
+                    >
+                      {d.label}
+                    </span>
+                    {showYearTag && yearNum ? (
+                      <span className="block text-[9px] text-slate-400 font-medium">'{yearNum}</span>
+                    ) : isCurrent ? (
+                      <span className="block text-[9px] text-[#2563EB] font-semibold">Now</span>
+                    ) : isFuture ? (
+                      <span className="block text-[9px] text-slate-400/80">Plan</span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Concise Status Footer */}
+      {(hasFutureMonths || (dateRangeFilter && dateRangeFilter !== "all")) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-500">
+          {hasFutureMonths ? (
+            <span className="flex items-center gap-1.5">
+              <span className="w-3 h-2.5 rounded-xs bg-[#DBEAFE] border border-dashed border-[#60A5FA] inline-block" />
+              Upcoming scheduled months shown with dashed bars
+            </span>
+          ) : (
+            <span />
+          )}
+          {dateRangeFilter && dateRangeFilter !== "all" && (
+            <span className="text-[#2563EB] font-semibold">
+              Filtered: {dateRangeFilter === "this_month" ? "This Month" : "Last 30 Days"}
+            </span>
           )}
         </div>
       )}
@@ -295,150 +417,192 @@ function CollectionBarChart({
   );
 }
 
-// ─── Mathematically Consistent Donut Chart ────────────────────────────────────
+// ─── Mathematically Reconciled Donut Chart ────────────────────────────────────
 
 function DonutChart({
   collected,
   pendingCurrent,
   overdue,
+  netBilled,
+  settlementRatePct,
   loading,
+  error,
+  onRetry,
 }: {
   collected: number;
   pendingCurrent: number;
   overdue: number;
+  netBilled: number;
+  settlementRatePct: number;
   loading: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }) {
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const total = collected + pendingCurrent + overdue;
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-6">
-        <div className="w-36 h-36 rounded-full border-8 border-slate-100 border-t-blue-500 animate-spin" />
-      </div>
-    );
-  }
-
-  if (total === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-8 gap-2">
-        <div className="w-28 h-28 rounded-full border-8 border-slate-100 flex items-center justify-center">
-          <span className="text-xs text-slate-400 font-medium">No fee data</span>
+      <div className="flex flex-col sm:flex-row items-center justify-center gap-6 py-4 my-auto" aria-busy="true" aria-label="Loading fee breakdown">
+        <div className="w-36 h-36 rounded-full border-[14px] border-slate-100 border-t-blue-500 animate-spin shrink-0" />
+        <div className="space-y-3 w-full max-w-[200px]">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-9 bg-slate-100 rounded-lg animate-pulse" />
+          ))}
         </div>
-        <p className="text-xs text-slate-500">No dues assigned for selected period</p>
       </div>
     );
   }
 
+  if (error) {
+    return (
+      <div className="py-8 flex flex-col items-center justify-center text-center px-4 bg-red-50/40 rounded-xl border border-red-100 my-auto">
+        <AlertTriangle className="w-6 h-6 text-red-500 mb-2" />
+        <p className="text-xs font-semibold text-red-800">Unable to load fee breakdown</p>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-red-200 rounded-lg text-xs font-semibold text-red-700 hover:bg-red-50 transition cursor-pointer"
+          >
+            <RefreshCw className="w-3 h-3" /> Retry
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (total <= 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-8 gap-2 my-auto bg-slate-50/60 rounded-xl border border-dashed border-slate-200">
+        <div className="w-28 h-28 rounded-full border-[12px] border-slate-100 flex items-center justify-center">
+          <span className="text-xs text-slate-400 font-semibold">0%</span>
+        </div>
+        <p className="text-xs font-medium text-slate-500">No net billed demand for selected filters</p>
+      </div>
+    );
+  }
+
+  const pcts = computeReconciledPercentages([collected, pendingCurrent, overdue]);
+  const segments = [
+    { key: "paid", color: "#10B981", label: "Paid Against Fees", shortLabel: "Settled", amount: collected, pct: pcts[0] },
+    { key: "current", color: "#3B82F6", label: "Not Yet Overdue", shortLabel: "Current", amount: pendingCurrent, pct: pcts[1] },
+    { key: "overdue", color: "#EF4444", label: "Overdue Dues", shortLabel: "Overdue", amount: overdue, pct: pcts[2] },
+  ];
+
+  // Crisp non-overlapping geometry with clean white gaps
   const r = 54;
-  const cx = 72;
-  const cy = 72;
+  const cx = 76;
+  const cy = 76;
   const sw = 18;
   const C = 2 * Math.PI * r;
+  const activeCount = segments.filter((s) => s.amount > 0).length;
+  const gapLen = activeCount > 1 ? 3 : 0;
+  const usableC = C - activeCount * gapLen;
 
-  // Mutually exclusive fractions
-  const cf = collected / total;
-  const pf = pendingCurrent / total;
-  const of = overdue / total;
+  let cumulativeOffset = C * 0.25; // start cleanly at 12 o'clock
+  const arcs = segments.map((s) => {
+    if (s.amount <= 0) {
+      return { ...s, len: 0, dashOffset: cumulativeOffset };
+    }
+    const rawLen = (s.amount / total) * usableC;
+    const len = Math.max(2, rawLen);
+    const dashOffset = cumulativeOffset;
+    cumulativeOffset -= len + gapLen;
+    return { ...s, len, dashOffset };
+  });
 
-  const cd = cf * C;
-  const pd = pf * C;
-  const od = of * C;
-
-  const o0 = C * 0.25;
-  const o1 = o0 - cd;
-  const o2 = o1 - pd;
-
-  // Percentage calculations strictly guaranteed to sum to 100%
-  const cpct = Math.round(cf * 100);
-  const ppct = Math.round(pf * 100);
-  const opct = Math.max(0, 100 - cpct - ppct);
+  const activeSeg = segments.find((s) => s.key === hoveredKey) || null;
+  const centerPct =
+    activeSeg !== null
+      ? `${activeSeg.pct}%`
+      : `${netBilled > 0 ? Math.min(100, Math.round((collected / netBilled) * 1000) / 10) : settlementRatePct}%`;
+  const centerLabel = activeSeg !== null ? activeSeg.shortLabel : "Settled";
 
   return (
-    <div className="flex flex-col sm:flex-row items-center justify-center gap-6 py-2">
+    <div className="flex flex-col sm:flex-row items-center justify-between gap-5 py-2 my-auto">
       <div className="relative shrink-0">
-        <svg viewBox="0 0 144 144" className="w-36 h-36">
+        <svg
+          viewBox="0 0 152 152"
+          className="w-36 h-36 sm:w-40 sm:h-40"
+          role="img"
+          aria-label={`Fee demand breakdown: ${pcts[0]}% Paid Against Fees, ${pcts[1]}% Not Yet Overdue, ${pcts[2]}% Overdue Dues`}
+        >
           <circle cx={cx} cy={cy} r={r} fill="none" stroke="#F1F5F9" strokeWidth={sw} />
-          {cd > 0.5 && (
-            <circle
-              cx={cx}
-              cy={cy}
-              r={r}
-              fill="none"
-              stroke="#10B981"
-              strokeWidth={sw}
-              strokeDasharray={`${cd} ${C}`}
-              strokeDashoffset={o0}
-              strokeLinecap="round"
-            />
-          )}
-          {pd > 0.5 && (
-            <circle
-              cx={cx}
-              cy={cy}
-              r={r}
-              fill="none"
-              stroke="#60A5FA"
-              strokeWidth={sw}
-              strokeDasharray={`${pd} ${C}`}
-              strokeDashoffset={o1}
-              strokeLinecap="round"
-            />
-          )}
-          {od > 0.5 && (
-            <circle
-              cx={cx}
-              cy={cy}
-              r={r}
-              fill="none"
-              stroke="#EF4444"
-              strokeWidth={sw}
-              strokeDasharray={`${od} ${C}`}
-              strokeDashoffset={o2}
-              strokeLinecap="round"
-            />
+          {arcs.map(
+            (arc) =>
+              arc.len > 0 && (
+                <circle
+                  key={arc.key}
+                  cx={cx}
+                  cy={cy}
+                  r={r}
+                  fill="none"
+                  stroke={arc.color}
+                  strokeWidth={hoveredKey === arc.key ? sw + 3 : sw}
+                  strokeDasharray={`${arc.len} ${C}`}
+                  strokeDashoffset={arc.dashOffset}
+                  strokeLinecap="butt"
+                  opacity={hoveredKey && hoveredKey !== arc.key ? 0.45 : 1}
+                  className="cursor-pointer transition-all duration-150"
+                  onMouseEnter={() => setHoveredKey(arc.key)}
+                  onMouseLeave={() => setHoveredKey(null)}
+                />
+              )
           )}
           <text
             x={cx}
-            y={cy - 4}
+            y={cy - 3}
             textAnchor="middle"
-            fontSize={22}
+            fontSize={activeSeg ? 18 : 20}
             fontWeight="bold"
             fill="#0F172A"
-            fontFamily="system-ui,sans-serif"
+            fontFamily="system-ui, sans-serif"
           >
-            {cpct}%
+            {centerPct}
           </text>
           <text
             x={cx}
-            y={cy + 13}
+            y={cy + 14}
             textAnchor="middle"
-            fontSize={9.5}
+            fontSize={10}
             fontWeight="600"
             fill="#64748B"
-            fontFamily="system-ui,sans-serif"
+            fontFamily="system-ui, sans-serif"
           >
-            Collected
+            {centerLabel}
           </text>
         </svg>
       </div>
 
-      <div className="space-y-3 text-xs w-full sm:w-auto">
-        {[
-          { color: "#10B981", label: "Collected", amount: collected, pct: cpct, desc: "Realized payments" },
-          { color: "#60A5FA", label: "Pending Dues", amount: pendingCurrent, pct: ppct, desc: "Not yet overdue" },
-          { color: "#EF4444", label: "Overdue Dues", amount: overdue, pct: opct, desc: "Past due date" },
-        ].map((s) => (
-          <div key={s.label} className="flex items-start gap-2.5">
-            <span className="w-3 h-3 rounded-full mt-0.5 shrink-0" style={{ background: s.color }} />
-            <div className="min-w-[120px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-slate-800">{s.label}</span>
-                <span className="font-bold text-slate-700">{s.pct}%</span>
+      <div className="space-y-2 text-xs flex-1 w-full min-w-0">
+        {segments.map((s) => {
+          const isActive = hoveredKey === s.key;
+          return (
+            <button
+              key={s.key}
+              type="button"
+              onMouseEnter={() => setHoveredKey(s.key)}
+              onMouseLeave={() => setHoveredKey(null)}
+              onFocus={() => setHoveredKey(s.key)}
+              onBlur={() => setHoveredKey(null)}
+              className={`w-full text-left flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl border transition cursor-pointer ${
+                isActive
+                  ? "bg-slate-50 border-slate-200 shadow-2xs"
+                  : "border-transparent hover:bg-slate-50/70"
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-3 h-3 rounded-full shrink-0" style={{ background: s.color }} />
+                <div className="min-w-0">
+                  <div className="font-semibold text-slate-800 truncate">{s.label}</div>
+                  <div className="text-[11px] font-medium text-slate-500 tabular-nums">{fmt(s.amount)}</div>
+                </div>
               </div>
-              <p className="text-slate-500 tabular-nums font-medium text-[11px]">{fmt(s.amount)}</p>
-            </div>
-          </div>
-        ))}
+              <span className="font-bold text-slate-800 tabular-nums shrink-0">{s.pct}%</span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -463,17 +627,25 @@ export default function FeeDashboard() {
   const [error, setError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<DashboardMetricsResult>({
     totalCollectedPaise: 0,
+    totalAllocatedPaidPaise: 0,
+    availableAdvanceCreditPaise: 0,
+    eligibleAdvanceCreditPaise: 0,
     thisMonthCollectedPaise: 0,
     lastMonthCollectedPaise: 0,
     todayCollectedPaise: 0,
+    grossOutstandingPaise: 0,
     totalOutstandingPaise: 0,
+    grossOverduePaise: 0,
     totalOverduePaise: 0,
     pendingCurrentPaise: 0,
     totalGrossBilledPaise: 0,
     totalConcessionsPaise: 0,
     totalNetBilledPaise: 0,
     totalStudentsCount: 0,
+    studentsWithDuesCount: 0,
+    overdueStudentsCount: 0,
     collectionRatePct: 0,
+    feeSettlementRatePct: 0,
     monthChangePct: null,
     monthlyTrend: [],
   });
@@ -582,8 +754,8 @@ export default function FeeDashboard() {
       return { startDate: start, endDate: today };
     }
     if (dateRangeFilter === "last_30_days") {
-      const d = new Date(today);
-      d.setDate(d.getDate() - 30);
+      const [y, m, day] = today.split("-").map(Number);
+      const d = new Date(Date.UTC(y, m - 1, day - 30));
       return { startDate: d.toISOString().slice(0, 10), endDate: today };
     }
     return { startDate: undefined, endDate: undefined };
@@ -644,7 +816,7 @@ export default function FeeDashboard() {
         paymentMode: recentMode,
         search: recentSearch,
         page: recentPage,
-        pageSize: 8,
+        pageSize: 5,
       });
       setRecentData({
         items: res.items,
@@ -673,7 +845,7 @@ export default function FeeDashboard() {
         classId: selectedClassId || undefined,
         search: topSearch,
         page: topPage,
-        pageSize: 8,
+        pageSize: 5,
       });
       setTopDuesData({
         items: res.items,
@@ -877,16 +1049,16 @@ export default function FeeDashboard() {
           {/* Primary Action Buttons */}
           <Link
             to="/admin/fees/invoices"
-            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#2563EB] bg-blue-50/80 hover:bg-blue-100 border border-blue-200/60 rounded-xl transition shadow-xs"
+            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#2563EB] bg-[#EFF6FF] hover:bg-blue-100 border border-blue-200/70 rounded-xl transition shadow-2xs"
           >
-            <Plus className="w-3.5 h-3.5" /> Create Invoice
+            <Users className="w-3.5 h-3.5" /> Student Fees
           </Link>
 
           <Link
             to="/admin/fees/collect"
             className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl shadow-xs transition"
           >
-            <CreditCard className="w-3.5 h-3.5" /> Collect Payment
+            <CreditCard className="w-3.5 h-3.5" /> Collect Fee
           </Link>
 
           {/* More Dropdown */}
@@ -894,23 +1066,25 @@ export default function FeeDashboard() {
             <button
               type="button"
               onClick={() => setMoreMenuOpen(!moreMenuOpen)}
-              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 border border-[#E6EAF3] rounded-xl bg-white hover:bg-slate-50 transition shadow-xs"
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 border border-[#E6EAF3] rounded-xl bg-white hover:bg-slate-50 transition shadow-2xs"
             >
               <MoreVertical className="w-3.5 h-3.5" />
-              <span>More</span>
+              <span>Tools</span>
             </button>
             {moreMenuOpen && (
               <>
                 <div aria-hidden="true" className="fixed inset-0 z-20" onClick={() => setMoreMenuOpen(false)} />
                 <div className="absolute right-0 top-full mt-1.5 w-56 bg-white border border-[#E6EAF3] rounded-xl shadow-xl z-30 p-1.5 animate-in fade-in duration-100">
                   {[
-                    { label: "Assign Student Dues", href: "/admin/fees/dues", icon: FileCheck2 },
-                    { label: "Fee Collections Register", href: "/admin/fees/collections", icon: Receipt },
+                    { label: "Collections Register", href: "/admin/fees/collections", icon: Receipt },
+                    { label: "Previous Year Balance", href: "/admin/fees/setup/previous-balance", icon: FileText },
+                    { label: "Concessions & Waivers", href: "/admin/fees/setup/concessions", icon: Sparkles },
                     { label: "Dues & Reminders", href: "/admin/fees/reminders", icon: Bell },
                     { label: "Cheque Register", href: "/admin/fees/cheques", icon: CreditCard },
-                    { label: "Day Close Reconcile", href: "/admin/fees/day-close", icon: BarChart3 },
-                    { label: "Fee Reports & Audit", href: "/admin/fees/reports", icon: BarChart3 },
-                    { label: "Fee & Receipt Settings", href: "/admin/fees/settings", icon: Grid3X3 },
+                    { label: "Refunds Register", href: "/admin/fees/refunds", icon: FileText },
+                    { label: "Day Close", href: "/admin/fees/day-close", icon: Clock },
+                    { label: "Fee Reports", href: "/admin/fees/reports", icon: BarChart3 },
+                    { label: "Fee & Receipt Settings", href: "/admin/fees/setup/settings", icon: Grid3X3 },
                   ].map((item) => {
                     const Icon = item.icon;
                     return (
@@ -984,21 +1158,42 @@ export default function FeeDashboard() {
 
       {/* ─── 4 Summary Financial KPI Cards ─────────────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* 1. Total Fee Collected */}
-        <div className="bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-xs hover:shadow-md transition">
+        {/* 1. Total Fees (Net Assessed) */}
+        <div className="bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-2xs hover:shadow-xs transition">
+          <div className="flex items-center justify-between mb-3">
+            <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center">
+              <FileText className="w-5 h-5" />
+            </div>
+            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
+              {metrics.totalStudentsCount.toLocaleString("en-IN")} students
+            </span>
+          </div>
+          {metricsLoading ? (
+            <div className="h-8 w-32 bg-slate-100 rounded-lg animate-pulse mb-1" />
+          ) : (
+            <div className="text-2xl font-bold text-[#141A2E] tabular-nums tracking-tight">
+              {fmt(metrics.totalNetBilledPaise)}
+            </div>
+          )}
+          <p className="text-xs text-slate-500 font-medium mt-1">Total Fees (Net Billed)</p>
+          {!metricsLoading && (
+            <p className="text-[11px] text-slate-400 mt-2 truncate">
+              {metrics.totalConcessionsPaise > 0
+                ? `Gross ${fmt(metrics.totalGrossBilledPaise)} − ${fmt(metrics.totalConcessionsPaise)} waivers`
+                : `${metrics.feeSettlementRatePct}% settled against demand`}
+            </p>
+          )}
+        </div>
+
+        {/* 2. Actual Collections */}
+        <div className="bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-2xs hover:shadow-xs transition">
           <div className="flex items-center justify-between mb-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
               <IndianRupee className="w-5 h-5" />
             </div>
-            {!metricsLoading && metrics.monthChangePct !== null && (
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold ${
-                  metrics.monthChangePct >= 0 ? "bg-emerald-50 text-emerald-700" : "text-red-700 bg-red-50"
-                }`}
-              >
-                {metrics.monthChangePct >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                {metrics.monthChangePct >= 0 ? "+" : ""}
-                {metrics.monthChangePct}%
+            {!metricsLoading && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700">
+                {metrics.feeSettlementRatePct}% settled
               </span>
             )}
           </div>
@@ -1009,21 +1204,25 @@ export default function FeeDashboard() {
               {fmt(metrics.totalCollectedPaise)}
             </div>
           )}
-          <p className="text-xs text-slate-500 font-medium mt-1">Total Fee Collected</p>
+          <p className="text-xs text-slate-500 font-medium mt-1">Actual Collections</p>
           {!metricsLoading && (
-            <p className="text-[11px] text-slate-400 mt-2 font-mono">
-              {fmt(metrics.todayCollectedPaise)} today • {fmt(metrics.thisMonthCollectedPaise)} this month
+            <p className="text-[11px] text-slate-500 mt-2 truncate">
+              {metrics.availableAdvanceCreditPaise > 0
+                ? `Applied: ${fmt(metrics.totalAllocatedPaidPaise)} • Credit: ${fmt(metrics.availableAdvanceCreditPaise)}`
+                : `${fmt(metrics.todayCollectedPaise)} today • ${fmt(metrics.thisMonthCollectedPaise)} this month`}
             </p>
           )}
         </div>
 
-        {/* 2. Total Outstanding Dues */}
-        <div className="bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-xs hover:shadow-md transition">
+        {/* 3. Net Payable / Outstanding */}
+        <div className="bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-2xs hover:shadow-xs transition">
           <div className="flex items-center justify-between mb-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center">
               <Clock className="w-5 h-5" />
             </div>
-            <span className="text-xs font-medium text-slate-400">Total Collectible</span>
+            <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+              {metrics.studentsWithDuesCount} with dues
+            </span>
           </div>
           {metricsLoading ? (
             <div className="h-8 w-32 bg-slate-100 rounded-lg animate-pulse mb-1" />
@@ -1032,173 +1231,204 @@ export default function FeeDashboard() {
               {fmt(metrics.totalOutstandingPaise)}
             </div>
           )}
-          <p className="text-xs text-slate-500 font-medium mt-1">Total Outstanding Dues</p>
+          <p className="text-xs text-slate-500 font-medium mt-1">Net Payable Outstanding</p>
           {!metricsLoading && (
-            <p className="text-[11px] text-slate-500 mt-2 font-medium">
-              <span className="text-blue-600 font-semibold">{fmt(metrics.pendingCurrentPaise)}</span> current •{" "}
-              <span className="text-red-600 font-semibold">{fmt(metrics.totalOverduePaise)}</span> overdue
+            <p className="text-[11px] text-slate-500 mt-2 truncate">
+              {metrics.eligibleAdvanceCreditPaise > 0
+                ? `Gross ${fmt(metrics.grossOutstandingPaise)} − ${fmt(metrics.eligibleAdvanceCreditPaise)} credit offset`
+                : `${fmt(metrics.pendingCurrentPaise)} current • ${fmt(metrics.totalOverduePaise)} overdue`}
             </p>
           )}
         </div>
 
-        {/* 3. Overdue Dues */}
-        <div className="bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-xs hover:shadow-md transition">
+        {/* 4. Overdue Dues */}
+        <div className="bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-2xs hover:shadow-xs transition">
           <div className="flex items-center justify-between mb-3">
-            <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
               <AlertTriangle className="w-5 h-5" />
             </div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-red-600 bg-red-50 px-2 py-0.5 rounded-full border border-red-100">
-              Immediate
+            <span className="text-[11px] font-semibold text-rose-700 bg-rose-50 px-2.5 py-0.5 rounded-full">
+              {metrics.overdueStudentsCount} overdue
             </span>
           </div>
           {metricsLoading ? (
             <div className="h-8 w-28 bg-slate-100 rounded-lg animate-pulse mb-1" />
           ) : (
-            <div className="text-2xl font-bold text-red-600 tabular-nums tracking-tight">
+            <div className="text-2xl font-bold text-rose-600 tabular-nums tracking-tight">
               {fmt(metrics.totalOverduePaise)}
             </div>
           )}
-          <p className="text-xs text-slate-500 font-medium mt-1">Overdue Dues</p>
+          <p className="text-xs text-slate-500 font-medium mt-1">Overdue Balance</p>
           {!metricsLoading && (
-            <p className="text-[11px] text-slate-400 mt-2">
-              Past due date (strictly a subset of outstanding)
+            <p className="text-[11px] text-slate-400 mt-2 truncate">
+              Subset of Net Payable past due date
             </p>
           )}
         </div>
-
-        {/* 4. Active Students & Collection Efficiency */}
-        <div className="bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-xs hover:shadow-md transition">
-          <div className="flex items-center justify-between mb-3">
-            <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
-              <Users className="w-5 h-5" />
-            </div>
-            <span className="text-xs font-bold text-purple-700 bg-purple-50 px-2.5 py-0.5 rounded-full border border-purple-100">
-              {metrics.collectionRatePct}% Collected
-            </span>
-          </div>
-          {metricsLoading ? (
-            <div className="h-8 w-20 bg-slate-100 rounded-lg animate-pulse mb-1" />
-          ) : (
-            <div className="text-2xl font-bold text-[#141A2E] tabular-nums tracking-tight">
-              {metrics.totalStudentsCount.toLocaleString("en-IN")}
-            </div>
-          )}
-          <p className="text-xs text-slate-500 font-medium mt-1">Active Students</p>
-          {/* Collection Rate Progress Bar */}
-          <div className="w-full bg-slate-100 rounded-full h-1.5 mt-2.5 overflow-hidden">
-            <div
-              className="bg-purple-600 h-1.5 rounded-full transition-all duration-500"
-              style={{ width: `${Math.min(100, Math.max(0, metrics.collectionRatePct))}%` }}
-            />
-          </div>
-        </div>
       </div>
 
+      {/* ─── Separated Current Session vs Previous Year Balance Breakdown ───── */}
+      {!metricsLoading &&
+        ((metrics.previousYearOriginalPaise || 0) > 0 ||
+          (metrics.previousYearOutstandingPaise || 0) > 0) && (
+          <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-6">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#2563EB]">
+                  Current Academic Year Fees
+                </p>
+                <div className="flex items-center gap-4 mt-1 text-xs">
+                  <span>
+                    Net Billed:{" "}
+                    <strong className="text-[#141A2E]">
+                      {fmt(metrics.currentYearNetBilledPaise ?? metrics.totalNetBilledPaise)}
+                    </strong>
+                  </span>
+                  <span>
+                    Paid:{" "}
+                    <strong className="text-[#1FAE7A]">
+                      {fmt(metrics.currentYearPaidPaise ?? metrics.totalAllocatedPaidPaise)}
+                    </strong>
+                  </span>
+                  <span>
+                    Outstanding:{" "}
+                    <strong className="text-slate-800">
+                      {fmt(metrics.currentYearOutstandingPaise ?? 0)}
+                    </strong>
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-blue-50 text-[#2563EB] font-semibold">
+                    {metrics.currentYearCollectionRatePct ?? metrics.feeSettlementRatePct}% realized
+                  </span>
+                </div>
+              </div>
+
+              <div className="hidden lg:block h-8 w-px bg-[#E6EAF3]" />
+
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                  Previous Year Balances ({metrics.previousYearStudentsCount || 0} students)
+                </p>
+                <div className="flex items-center gap-4 mt-1 text-xs">
+                  <span>
+                    Original:{" "}
+                    <strong className="text-[#141A2E]">
+                      {fmt(metrics.previousYearOriginalPaise || 0)}
+                    </strong>
+                  </span>
+                  <span>
+                    Recovered:{" "}
+                    <strong className="text-[#1FAE7A]">
+                      {fmt(metrics.previousYearRecoveredPaise || 0)}
+                    </strong>
+                  </span>
+                  <span>
+                    Outstanding:{" "}
+                    <strong className="text-amber-700">
+                      {fmt(metrics.previousYearOutstandingPaise || 0)}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <Link
+              to="/admin/fees/setup/previous-balance"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold shrink-0 self-start lg:self-center"
+            >
+              Manage Previous Balances <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+        )}
+
       {/* ─── Analytics Row (Collection Trend Bar + Fee Status Donut) ───────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Trailing 12-Month Collection Trend */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-xs">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Academic Year Grouped Bar Chart */}
+        <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-2xs flex flex-col justify-between h-full">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
             <div>
               <h2 className="text-sm font-bold text-[#141A2E]">Collection Overview</h2>
-              <p className="text-xs text-slate-400 mt-0.5">Trailing 12-month collection progression</p>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Billed fees vs actual collections ({selectedYearLabel})
+              </p>
             </div>
-            <div className="flex items-center gap-4 text-xs font-medium text-slate-600">
+            <div className="flex items-center gap-4 text-xs font-medium text-slate-600 shrink-0">
               <span className="flex items-center gap-1.5">
-                <span className="w-3 h-2.5 rounded bg-[#10B981] inline-block" /> Realized
+                <span className="w-3 h-2.5 rounded-xs bg-[#93C5FD] inline-block" /> Billed Fees
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-3 h-2.5 rounded bg-[#2563EB] inline-block" /> Current Month
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-2.5 rounded bg-[#DBEAFE] inline-block" /> Billed
+                <span className="w-3 h-2.5 rounded-xs bg-[#10B981] inline-block" /> Actual Collections
               </span>
             </div>
           </div>
-          <CollectionBarChart data={metrics.monthlyTrend} loading={metricsLoading} />
+
+          <CollectionBarChart
+            data={metrics.monthlyTrend}
+            loading={metricsLoading}
+            error={error}
+            onRetry={loadDashboardKPIs}
+            dateRangeFilter={dateRangeFilter}
+          />
         </div>
 
-        {/* Donut Chart: Fee Collection Status */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-xs flex flex-col justify-between">
+        {/* Donut Chart: Fee Demand Breakdown */}
+        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E6EAF3] p-5 shadow-2xs flex flex-col justify-between h-full">
           <div className="flex items-center justify-between mb-2">
             <div>
-              <h2 className="text-sm font-bold text-[#141A2E]">Fee Collection Status</h2>
-              <p className="text-xs text-slate-400 mt-0.5">Authoritative status breakdown</p>
+              <h2 className="text-sm font-bold text-[#141A2E]">Fee Demand Breakdown</h2>
+              <p className="text-xs text-slate-400 mt-0.5">Settled vs unpaid fee demand</p>
             </div>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600">
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 shrink-0">
               {selectedYearLabel}
             </span>
           </div>
 
           <DonutChart
-            collected={metrics.totalCollectedPaise}
-            pendingCurrent={metrics.pendingCurrentPaise}
-            overdue={metrics.totalOverduePaise}
+            collected={metrics.totalAllocatedPaidPaise}
+            pendingCurrent={Math.max(0, metrics.grossOutstandingPaise - metrics.grossOverduePaise)}
+            overdue={metrics.grossOverduePaise}
+            netBilled={metrics.totalNetBilledPaise}
+            settlementRatePct={metrics.feeSettlementRatePct}
             loading={metricsLoading}
+            error={error}
+            onRetry={loadDashboardKPIs}
           />
 
-          <div className="border-t border-slate-100 pt-3 mt-2 text-[11px] text-slate-400 text-center">
-            Percentages sum strictly to 100% on a mutually exclusive accounting basis.
+          <div className="border-t border-slate-100 pt-3 mt-2 space-y-1.5 text-[11px] text-slate-600">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">Total Net Billed Reconciled:</span>
+              <span className="font-semibold text-slate-800 tabular-nums">
+                {fmt(metrics.totalNetBilledPaise)} ({metrics.feeSettlementRatePct}% settled)
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500">
+              <span>
+                Gross Outstanding: <strong className="text-slate-700 tabular-nums">{fmt(metrics.grossOutstandingPaise)}</strong>
+              </span>
+              <span>
+                Net Payable{metrics.eligibleAdvanceCreditPaise > 0 ? " (after credit)" : ""}:{" "}
+                <strong className="text-[#141A2E] tabular-nums">{fmt(metrics.totalOutstandingPaise)}</strong>
+              </span>
+            </div>
+            {(metrics.availableAdvanceCreditPaise > 0 || (metrics.totalRefundedPaise ?? 0) > 0) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100/80 text-[10.5px]">
+                {metrics.availableAdvanceCreditPaise > 0 && (
+                  <span className="text-[#2563EB] font-medium">
+                    Unallocated Credits (separate from settled):{" "}
+                    <strong className="tabular-nums">{fmt(metrics.availableAdvanceCreditPaise)}</strong>
+                    {metrics.eligibleAdvanceCreditPaise > 0
+                      ? ` (${fmt(metrics.eligibleAdvanceCreditPaise)} offsets dues)`
+                      : ""}
+                  </span>
+                )}
+                {(metrics.totalRefundedPaise ?? 0) > 0 && (
+                  <span className="text-slate-500">
+                    Refunds Paid: <strong className="text-slate-700 tabular-nums">{fmt(metrics.totalRefundedPaise!)}</strong>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
-      </div>
-
-      {/* ─── Quick Actions ─────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        {[
-          {
-            label: "Generate Fee Invoices",
-            desc: "Issue invoices in bulk or individually for classes",
-            icon: FileText,
-            bg: "bg-blue-50 text-[#2563EB]",
-            border: "border-blue-100",
-            href: "/admin/fees/invoices",
-          },
-          {
-            label: "Record Payment",
-            desc: "Collect counter cash, UPI, cheque & print receipts",
-            icon: CreditCard,
-            bg: "bg-emerald-50 text-emerald-600",
-            border: "border-emerald-100",
-            href: "/admin/fees/collect",
-          },
-          {
-            label: "Manage Fee Structure",
-            desc: "Configure recurring & one-time class fee slabs",
-            icon: Grid3X3,
-            bg: "bg-purple-50 text-purple-600",
-            border: "border-purple-100",
-            href: "/admin/fees/setup/structures",
-          },
-          {
-            label: "Send Reminders",
-            desc: "WhatsApp & SMS automated due alerts to parents",
-            icon: Bell,
-            bg: "bg-amber-50 text-amber-600",
-            border: "border-amber-100",
-            href: "/admin/fees/reminders",
-          },
-        ].map((a) => {
-          const Icon = a.icon;
-          return (
-            <Link
-              key={a.href}
-              to={a.href}
-              className={`bg-white rounded-2xl border ${a.border} p-4 flex items-center gap-3.5 group hover:shadow-md transition`}
-            >
-              <div className={`w-10 h-10 rounded-xl ${a.bg} flex items-center justify-center shrink-0`}>
-                <Icon className="w-5 h-5" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-slate-800 group-hover:text-[#2563EB] transition-colors leading-snug">
-                  {a.label}
-                </p>
-                <p className="text-[11px] text-slate-400 mt-0.5 leading-snug line-clamp-1">{a.desc}</p>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#2563EB] shrink-0 transition-colors" />
-            </Link>
-          );
-        })}
       </div>
 
       {/* ─── Two-Column Tables (Recent Collections & Top Pending Dues) ─────── */}

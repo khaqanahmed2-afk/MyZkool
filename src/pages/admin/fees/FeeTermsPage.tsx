@@ -14,6 +14,7 @@ import {
   generateTermPreset,
   deleteFeeTerm,
 } from "../../../services/feeSetupService";
+import { getAcademicYearsForSchool } from "../../../services/academicService";
 import type {
   FeeTerm,
   FeeTermInput,
@@ -84,9 +85,12 @@ export default function FeeTermsPage() {
   const [currentStep, setCurrentStep] = useState<StepId>("setup");
 
   // Core data states
-  const yearIdRef = useRef<string>("ay_current");
-  const [yearName, setYearName] = useState<string>("2025-2026");
-  const [sessionStart, setSessionStart] = useState<string>("2025-04-01");
+  const yearIdRef = useRef<string>("");
+  const [yearName, setYearName] = useState<string>("");
+  const [sessionStart, setSessionStart] = useState<string>(() => {
+    const nowYear = new Date().getFullYear();
+    return `${nowYear}-04-01`;
+  });
   const [defaultDueDay, setDefaultDueDay] = useState<number>(10);
   const [defaultGraceDays, setDefaultGraceDays] = useState<number>(5);
   const [frequency, setFrequency] = useState<FeeCycleFrequency>("quarterly");
@@ -116,16 +120,23 @@ export default function FeeTermsPage() {
     setError(null);
 
     try {
-      // 1. Resolve Academic Year
-      const years = typeof localStorage !== "undefined"
-        ? JSON.parse(localStorage.getItem(`myzkool_academic_years_${activeSchoolId}`) || "[]")
-        : [];
-      let currentYear = years.find((y: any) => y.is_current);
-      if (!currentYear && years.length > 0) currentYear = years[0];
+      // 1. Resolve Academic Year from authoritative academicService
+      const { academicYears, error: ayErr } = await getAcademicYearsForSchool(activeSchoolId);
+      if (ayErr) {
+        throw new Error(ayErr);
+      }
+      const currentYear =
+        academicYears.find((y) => y.is_current) || academicYears[0] || null;
 
-      const resolvedYearId = currentYear?.id || `ay_${activeSchoolId}`;
-      const resolvedYearName = currentYear?.name || "2025-2026";
-      const resolvedStart = currentYear?.start_date || `${currentYear?.start_year || 2025}-04-01`;
+      if (!currentYear) {
+        setError("No academic year found for this school. Please create an active academic year first.");
+        setLoading(false);
+        return;
+      }
+
+      const resolvedYearId = currentYear.id;
+      const resolvedYearName = currentYear.label || `${currentYear.start_year}-${currentYear.end_year}`;
+      const resolvedStart = currentYear.start_date || `${currentYear.start_year}-04-01`;
 
       yearIdRef.current = resolvedYearId;
       setYearName(resolvedYearName);
@@ -254,14 +265,12 @@ export default function FeeTermsPage() {
     let newDue = sessionStart;
 
     if (lastTerm?.period_end) {
-      const d = new Date(lastTerm.period_end);
-      d.setDate(d.getDate() + 1);
-      newStart = d.toISOString().split("T")[0];
-      const endD = new Date(d);
-      endD.setMonth(endD.getMonth() + 3);
+      const [y, m, day] = lastTerm.period_end.split("-").map(Number);
+      const startD = new Date(Date.UTC(y, m - 1, day + 1));
+      newStart = startD.toISOString().split("T")[0];
+      const endD = new Date(Date.UTC(startD.getUTCFullYear(), startD.getUTCMonth() + 3, startD.getUTCDate()));
       newEnd = endD.toISOString().split("T")[0];
-      const dueD = new Date(d);
-      dueD.setDate(defaultDueDay);
+      const dueD = new Date(Date.UTC(startD.getUTCFullYear(), startD.getUTCMonth(), defaultDueDay));
       newDue = dueD.toISOString().split("T")[0];
     }
 
@@ -652,7 +661,7 @@ export default function FeeTermsPage() {
                     </thead>
                     <tbody>
                       {terms.map((term, i) => (
-                        <tr key={term.id || term.term_key || term.name} className="border-b border-[#E6EAF3] last:border-0 hover:bg-gray-50/50">
+                        <tr key={term.id || (term as any).term_key || term.name} className="border-b border-[#E6EAF3] last:border-0 hover:bg-gray-50/50">
                           <td className="px-4 py-3 font-medium text-xs text-gray-500">{i + 1}</td>
                           <td className="px-3 py-2">
                             <input aria-label="Term name"

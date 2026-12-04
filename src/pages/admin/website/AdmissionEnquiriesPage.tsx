@@ -1,554 +1,582 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { Link } from "react-router-dom";
-import { useAuth } from "../../../hooks/useAuth";
+import { useNavigate } from "react-router-dom";
 import {
-  getSchoolWebsite,
-  getAdmissionEnquiries,
-  updateAdmissionEnquiryStatus,
-} from "../../../services/websiteService";
-import type { SchoolWebsite, AdmissionEnquiry, AdmissionEnquiryStatus } from "../../../types/website";
-import { WebsiteHeader } from "./WebsiteHeader";
-import {
-  MessageSquare,
   Search,
-  Filter,
   Download,
+  UserPlus,
+  Clock,
   CheckCircle2,
   AlertCircle,
+  X,
   Phone,
   Mail,
-  UserPlus,
-  Calendar,
-  Clock,
-  Eye,
-  Edit,
-  Save,
-  X,
-  User,
-  GraduationCap,
-  ShieldCheck,
-  ArrowRight,
 } from "lucide-react";
+import { WebsiteHeader } from "./WebsiteHeader";
+import { websiteApiRequest } from "../../../lib/websiteApi";
+import type { SchoolWebsite, AdmissionEnquiry, AdmissionEnquiryActivity } from "../../../types/website";
 
-const STATUS_LIST: Array<{ id: string; label: string }> = [
-  { id: "all", label: "All Statuses" },
-  { id: "new", label: "New" },
-  { id: "contacted", label: "Contacted" },
-  { id: "follow-up", label: "Follow-up" },
-  { id: "converted", label: "Converted" },
-  { id: "closed", label: "Closed" },
+const STATUS_OPTIONS = [
+  { value: "all", label: "All Enquiries" },
+  { value: "new", label: "New" },
+  { value: "contacted", label: "Contacted" },
+  { value: "follow_up", label: "Follow-Up" },
+  { value: "admission_in_progress", label: "Admission In Progress" },
+  { value: "converted", label: "Converted" },
+  { value: "closed", label: "Closed" },
 ];
 
 export default function AdmissionEnquiriesPage() {
-  const { school, profile } = useAuth();
-  const userRole = profile?.role || "school_admin";
-
+  const navigate = useNavigate();
+  const [activeTab, setActiveTab] = useState<"enquiries" | "applications" | "messages">("enquiries");
   const [website, setWebsite] = useState<SchoolWebsite | null>(null);
-  const [enquiries, setEnquiries] = useState<AdmissionEnquiry[]>([]);
-  const [selectedStatus, setSelectedStatus] = useState("all");
-  const [searchTerm, setSearchTerm] = useState("");
-  const [dateFilter, setDateFilter] = useState<"all" | "today" | "7d" | "30d">("all");
+  const [enquiries, setEnquiries] = useState<(AdmissionEnquiry & Record<string, any>)[]>([]);
+  const [applications, setApplications] = useState<any[]>([]);
+  const [contactMessages, setContactMessages] = useState<any[]>([]);
+  const [staffMembers, setStaffMembers] = useState<Array<{ auth_id: string; full_name: string }>>([]);
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
-  // Detail Modal / Drawer State
-  const [activeEnquiry, setActiveEnquiry] = useState<AdmissionEnquiry | null>(null);
-  const [newStatus, setNewStatus] = useState<AdmissionEnquiryStatus>("new");
-  const [internalNotes, setInternalNotes] = useState("");
+  // Detail Drawer
+  const [active, setActive] = useState<any | null>(null);
+  const [activities, setActivities] = useState<AdmissionEnquiryActivity[]>([]);
+  const [editStatus, setEditStatus] = useState("new");
+  const [editNotes, setEditNotes] = useState("");
+  const [editAssignedTo, setEditAssignedTo] = useState("");
+  const [editFollowUp, setEditFollowUp] = useState("");
   const [isUpdating, setIsUpdating] = useState(false);
 
-  const loadEnquiries = useCallback(async () => {
-    if (!school?.id) return;
+  const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      let dateRange: { start?: string; end?: string } | undefined;
-      const now = new Date();
-      if (dateFilter === "today") {
-        const start = new Date();
-        start.setHours(0, 0, 0, 0);
-        dateRange = { start: start.toISOString() };
-      } else if (dateFilter === "7d") {
-        const start = new Date();
-        start.setDate(now.getDate() - 7);
-        dateRange = { start: start.toISOString() };
-      } else if (dateFilter === "30d") {
-        const start = new Date();
-        start.setDate(now.getDate() - 30);
-        dateRange = { start: start.toISOString() };
-      }
+      const qs = new URLSearchParams();
+      if (statusFilter !== "all") qs.set("status", statusFilter);
+      if (search.trim()) qs.set("search", search.trim());
 
-      const [webRes, enqRes] = await Promise.all([
-        getSchoolWebsite(school.id),
-        getAdmissionEnquiries({
-          schoolId: school.id,
-          status: selectedStatus === "all" ? undefined : selectedStatus,
-          searchTerm: searchTerm || undefined,
-          dateRange,
-        }),
+      const [boot, enqRes, appRes, msgRes] = await Promise.all([
+        websiteApiRequest<{ website: SchoolWebsite; staffMembers: any[] }>("/bootstrap"),
+        websiteApiRequest<{ enquiries: any[] }>(`/enquiries?${qs.toString()}`),
+        websiteApiRequest<{ applications: any[] }>("/applications").catch(() => ({ applications: [] })),
+        websiteApiRequest<{ messages: any[] }>("/contact-messages").catch(() => ({ messages: [] })),
       ]);
-
-      if (webRes.website) setWebsite(webRes.website);
-      if (enqRes.enquiries) setEnquiries(enqRes.enquiries);
-    } catch (err) {
-      console.warn("Failed to load admission enquiries:", err);
+      setWebsite(boot.website);
+      setStaffMembers(boot.staffMembers || []);
+      setEnquiries(enqRes.enquiries || []);
+      setApplications(appRes.applications || []);
+      setContactMessages(msgRes.messages || []);
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Failed to load enquiries." });
     } finally {
       setIsLoading(false);
     }
-  }, [school?.id, selectedStatus, searchTerm, dateFilter]);
+  }, [statusFilter, search]);
 
   useEffect(() => {
-    loadEnquiries();
-  }, [loadEnquiries]);
+    loadData();
+  }, [loadData]);
 
-  const handleOpenDetail = (enq: AdmissionEnquiry) => {
-    setActiveEnquiry(enq);
-    setNewStatus((enq.status as AdmissionEnquiryStatus) || "new");
-    setInternalNotes(enq.internal_notes || "");
+  const openDetail = async (enq: any) => {
+    setActive(enq);
+    setEditStatus(enq.status === "follow-up" ? "follow_up" : enq.status || "new");
+    setEditNotes(enq.internal_notes || "");
+    setEditAssignedTo(enq.assigned_to || "");
+    setEditFollowUp(enq.follow_up_at ? String(enq.follow_up_at).slice(0, 16) : "");
+    try {
+      const res = await websiteApiRequest<{ activities: AdmissionEnquiryActivity[] }>(
+        `/enquiries/${enq.id}/activities`
+      );
+      setActivities(res.activities || []);
+    } catch {
+      setActivities([]);
+    }
   };
 
-  const handleSaveStatus = async () => {
-    if (!school?.id || !activeEnquiry) return;
+  const handleUpdateContactStatus = async (messageId: string, status: string) => {
+    try {
+      const res = await websiteApiRequest<{ message: any }>(`/contact-messages/${messageId}`, {
+        method: "PATCH",
+        body: { status },
+      });
+      setContactMessages((prev) => prev.map((m) => (m.id === messageId ? res.message : m)));
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Failed to update message status." });
+    }
+  };
+
+  const handleSaveUpdate = async () => {
+    if (!active) return;
     setIsUpdating(true);
     setFeedback(null);
     try {
-      const res = await updateAdmissionEnquiryStatus({
-        schoolId: school.id,
-        enquiryId: activeEnquiry.id,
-        status: newStatus,
-        notes: internalNotes,
-        userRole,
+      const res = await websiteApiRequest<{ enquiry: any }>(`/enquiries/${active.id}`, {
+        method: "PATCH",
+        body: {
+          status: editStatus,
+          internal_notes: editNotes || null,
+          assigned_to: editAssignedTo || null,
+          follow_up_at: editFollowUp ? new Date(editFollowUp).toISOString() : null,
+        },
       });
-
-      if (res.success) {
-        setEnquiries((prev) =>
-          prev.map((e) =>
-            e.id === activeEnquiry.id
-              ? { ...e, status: newStatus, internal_notes: internalNotes }
-              : e
-          )
-        );
-        setActiveEnquiry({
-          ...activeEnquiry,
-          status: newStatus,
-          internal_notes: internalNotes,
-        });
-        setFeedback({ type: "success", message: "Enquiry status & notes updated." });
-      } else {
-        setFeedback({ type: "error", message: res.error || "Failed to update status." });
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Update failed";
-      setFeedback({ type: "error", message: msg });
+      setEnquiries((prev) => prev.map((e) => (e.id === active.id ? res.enquiry : e)));
+      setActive(res.enquiry);
+      const actRes = await websiteApiRequest<{ activities: AdmissionEnquiryActivity[] }>(
+        `/enquiries/${active.id}/activities`
+      );
+      setActivities(actRes.activities || []);
+      setFeedback({ type: "success", message: "Enquiry status and notes saved." });
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Update failed." });
     } finally {
       setIsUpdating(false);
     }
   };
 
-  // CSV Export
-  const handleExportCsv = () => {
-    if (enquiries.length === 0) return;
-
-    const headers = ["Submission Date", "Student Name", "Parent Name", "Contact Phone", "Email", "Seeking Class", "Status", "Message", "Internal Notes"];
-    const rows = enquiries.map((e) => [
-      new Date(e.created_at).toLocaleDateString("en-IN"),
-      e.student_name || "—",
-      e.parent_name,
-      e.phone,
-      e.email || "—",
-      `Class ${e.class_grade}`,
-      e.status,
-      `"${(e.message || "").replace(/"/g, '""')}"`,
-      `"${(e.internal_notes || "").replace(/"/g, '""')}"`,
-    ]);
-
-    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", `admission_enquiries_${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleConvertToAdmission = async (enqId: string) => {
+    try {
+      const res = await websiteApiRequest<{ wizardUrl: string }>(`/enquiries/${enqId}/convert`, {
+        method: "POST",
+      });
+      navigate(res.wizardUrl);
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Could not start admission conversion." });
+    }
   };
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case "new":
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-700 border border-amber-200">New</span>;
-      case "contacted":
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-blue-50 text-blue-700 border border-blue-200">Contacted</span>;
-      case "follow-up":
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-purple-50 text-purple-700 border border-purple-200">Follow-up</span>;
-      case "converted":
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Converted</span>;
-      case "closed":
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-slate-100 text-slate-700 border border-slate-200">Closed</span>;
-      default:
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-slate-100 text-slate-700 capitalize">{status}</span>;
-    }
+  const handleExportCsv = () => {
+    if (!enquiries.length) return;
+    const headers = ["Date", "Student Name", "Parent Name", "Phone", "Email", "Class Grade", "Status", "Notes"];
+    const rows = enquiries.map((e) => [
+      new Date(e.created_at).toLocaleDateString("en-IN"),
+      e.student_name || "",
+      e.parent_name,
+      e.phone,
+      e.email || "",
+      e.class_grade,
+      e.status,
+      `"${String(e.internal_notes || "").replace(/"/g, '""')}"`,
+    ]);
+    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `admission_enquiries_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
     <div className="space-y-6">
       <WebsiteHeader
         title="Admission Enquiries"
-        description="Review, follow up, and manage prospective student enquiries submitted via your public school website."
+        description="Track prospective parent enquiries, assign staff follow-ups, and convert leads into student admissions."
         website={website}
         actions={
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={enquiries.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 shadow-sm transition-colors disabled:opacity-50"
+            disabled={!enquiries.length}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
           >
-            <Download className="w-4 h-4 text-slate-500" />
-            Export to CSV
+            <Download className="w-4 h-4" />
+            Export CSV
           </button>
         }
       />
 
       {feedback && (
         <div
-          className={`p-4 rounded-xl border flex items-center justify-between gap-3 ${
+          className={`p-3.5 rounded-xl border flex items-center justify-between text-sm ${
             feedback.type === "success"
-              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-              : "bg-rose-50 text-rose-800 border-rose-200"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-rose-50 border-rose-200 text-rose-800"
           }`}
         >
-          <div className="flex items-center gap-2 text-sm font-medium">
-            {feedback.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-            )}
-            <span>{feedback.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="text-xs font-semibold hover:underline"
-          >
+          <span className="flex items-center gap-2">
+            {feedback.type === "success" ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+            {feedback.message}
+          </span>
+          <button type="button" onClick={() => setFeedback(null)} className="text-xs underline">
             Dismiss
           </button>
         </div>
       )}
 
-      {/* Information Banner: Enquiry vs Enrolled Student Separation */}
-      <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl flex items-start gap-3">
-        <ShieldCheck className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-        <div className="text-xs text-blue-900 leading-relaxed">
-          <strong>Institutional Lead Separation Policy:</strong> Website admission enquiries are prospective marketing leads and remain strictly separate from official student records. To convert an interested family into an enrolled student, initiate the authorized Student Admission Wizard.
-        </div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab("enquiries")}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold ${
+            activeTab === "enquiries"
+              ? "bg-blue-600 text-white"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          Admission Enquiries ({enquiries.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("applications")}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold ${
+            activeTab === "applications"
+              ? "bg-blue-600 text-white"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          Online Applications ({applications.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("messages")}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold ${
+            activeTab === "messages"
+              ? "bg-blue-600 text-white"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          Contact Us Messages ({contactMessages.length})
+        </button>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
-        {/* Status Filter Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5">
-          {STATUS_LIST.map((st) => (
+      {activeTab === "applications" ? (
+        <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+          {applications.length === 0 ? (
+            <div className="p-10 text-center text-sm text-slate-500">
+              No online admission applications submitted yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
+                    <th className="px-4 py-3">Ref # & Date</th>
+                    <th className="px-4 py-3">Applicant & Parent</th>
+                    <th className="px-4 py-3">Class & Session</th>
+                    <th className="px-4 py-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {applications.map((app) => (
+                    <tr key={app.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 text-xs">
+                        <div className="font-mono font-bold text-blue-700">{app.reference_no}</div>
+                        <div className="text-slate-500">{new Date(app.created_at).toLocaleDateString("en-IN")}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <div className="font-semibold text-slate-900">{app.student_name}</div>
+                        <div className="text-slate-600">Parent: {app.parent_name} • {app.phone}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <div className="font-semibold text-slate-800">{app.class_grade}</div>
+                        <div className="text-slate-500">{app.academic_year || "Current Session"}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          value={app.status || "submitted"}
+                          onChange={(e) => {
+                            const status = e.target.value;
+                            websiteApiRequest(`/applications/${app.id}`, { method: "PATCH", body: { status } }).then((res: any) =>
+                              setApplications((prev) => prev.map((x) => (x.id === app.id ? res.application : x)))
+                            );
+                          }}
+                          className="px-2.5 py-1 text-xs border border-slate-300 rounded-lg bg-white capitalize"
+                        >
+                          <option value="submitted">Submitted</option>
+                          <option value="under_review">Under Review</option>
+                          <option value="shortlisted">Shortlisted</option>
+                          <option value="converted">Converted</option>
+                          <option value="rejected">Rejected</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : activeTab === "messages" ? (
+        <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+          {contactMessages.length === 0 ? (
+            <div className="p-10 text-center text-sm text-slate-500">
+              No contact form messages received yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
+                    <th className="px-4 py-3">Date</th>
+                    <th className="px-4 py-3">Sender</th>
+                    <th className="px-4 py-3">Subject & Message</th>
+                    <th className="px-4 py-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {contactMessages.map((msg) => (
+                    <tr key={msg.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                        {new Date(msg.created_at).toLocaleDateString("en-IN")}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <div className="font-semibold text-slate-900">{msg.sender_name}</div>
+                        <div className="text-slate-600">{msg.email}</div>
+                        {msg.phone && <div className="text-slate-500">{msg.phone}</div>}
+                      </td>
+                      <td className="px-4 py-3 text-xs max-w-md">
+                        <div className="font-semibold text-slate-900">{msg.subject}</div>
+                        <div className="text-slate-600 line-clamp-2 mt-0.5">{msg.message}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          value={msg.status || "new"}
+                          onChange={(e) => handleUpdateContactStatus(msg.id, e.target.value)}
+                          className="px-2.5 py-1 text-xs border border-slate-300 rounded-lg bg-white capitalize"
+                        >
+                          <option value="new">New</option>
+                          <option value="in_progress">In Progress</option>
+                          <option value="resolved">Resolved</option>
+                          <option value="spam">Spam</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {STATUS_OPTIONS.map((opt) => (
             <button
-              key={st.id}
+              key={opt.value}
               type="button"
-              onClick={() => setSelectedStatus(st.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
-                selectedStatus === st.id
-                  ? "bg-blue-600 text-white font-semibold shadow-sm"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              onClick={() => setStatusFilter(opt.value)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                statusFilter === opt.value
+                  ? "bg-slate-900 text-white"
+                  : "bg-white border border-slate-200 text-slate-600"
               }`}
             >
-              {st.label}
+              {opt.label}
             </button>
           ))}
         </div>
-
-        {/* Date Filter & Search */}
-        <div className="flex items-center gap-2.5">
-          <select
-            value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value as any)}
-            className="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-700"
-          >
-            <option value="all">All Dates</option>
-            <option value="today">Today</option>
-            <option value="7d">Last 7 Days</option>
-            <option value="30d">Last 30 Days</option>
-          </select>
-
-          <div className="relative w-64">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search parent, student, phone..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
+        <div className="relative w-full sm:w-64">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search parent, student, phone..."
+            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+          />
         </div>
       </div>
 
-      {/* Enquiries Data Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-        {enquiries.length > 0 ? (
+      <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+        {isLoading ? (
+          <div className="p-10 text-center text-sm text-slate-500">Loading enquiries...</div>
+        ) : enquiries.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-500">
+            No admission enquiries match the selected filter.
+          </div>
+        ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-slate-600 text-xs font-semibold uppercase tracking-wider border-b border-slate-200">
-                <tr>
-                  <th className="py-3 px-4">Applicant / Parent</th>
-                  <th className="py-3 px-4">Seeking Class</th>
-                  <th className="py-3 px-4">Contact Info</th>
-                  <th className="py-3 px-4">Submitted</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
+                  <th className="px-4 py-3">Date</th>
+                  <th className="px-4 py-3">Parent & Student</th>
+                  <th className="px-4 py-3">Contact</th>
+                  <th className="px-4 py-3">Seeking Class</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 text-sm">
                 {enquiries.map((enq) => (
-                  <tr key={enq.id} className="hover:bg-slate-50/70 transition-colors">
-                    {/* Applicant & Parent */}
-                    <td className="py-3.5 px-4">
-                      <div>
-                        <div className="font-semibold text-slate-900">
-                          {enq.student_name ? (
-                            <span>{enq.student_name}</span>
-                          ) : (
-                            <span>{enq.parent_name}</span>
-                          )}
-                        </div>
-                        {enq.student_name && (
-                          <div className="text-xs text-slate-500">
-                            Parent: {enq.parent_name}
-                          </div>
-                        )}
-                        {enq.message && (
-                          <p className="text-[11px] text-slate-400 line-clamp-1 max-w-xs mt-0.5">
-                            "{enq.message}"
-                          </p>
-                        )}
-                      </div>
+                  <tr key={enq.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                      {new Date(enq.created_at).toLocaleDateString("en-IN")}
                     </td>
-
-                    {/* Seeking Class */}
-                    <td className="py-3.5 px-4">
-                      <span className="font-semibold text-xs text-blue-700 bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
-                        Class {enq.class_grade}
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-900">{enq.parent_name}</div>
+                      {enq.student_name && (
+                        <div className="text-xs text-slate-500">Student: {enq.student_name}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600 space-y-0.5">
+                      <div className="flex items-center gap-1">
+                        <Phone className="w-3 h-3" /> {enq.phone}
+                      </div>
+                      {enq.email && (
+                        <div className="flex items-center gap-1 text-slate-500">
+                          <Mail className="w-3 h-3" /> {enq.email}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-xs font-semibold text-slate-700">{enq.class_grade}</td>
+                    <td className="px-4 py-3">
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold capitalize bg-slate-100 text-slate-800">
+                        {String(enq.status).replace(/_/g, " ")}
                       </span>
                     </td>
-
-                    {/* Contact Info */}
-                    <td className="py-3.5 px-4">
-                      <div className="space-y-0.5 text-xs text-slate-600">
-                        <div className="flex items-center gap-1.5 font-mono">
-                          <Phone className="w-3 h-3 text-slate-400" />
-                          <a href={`tel:${enq.phone}`} className="hover:text-blue-600">
-                            {enq.phone}
-                          </a>
-                        </div>
-                        {enq.email && (
-                          <div className="flex items-center gap-1.5 text-slate-500">
-                            <Mail className="w-3 h-3 text-slate-400" />
-                            <a href={`mailto:${enq.email}`} className="hover:text-blue-600 truncate max-w-[160px]">
-                              {enq.email}
-                            </a>
-                          </div>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Submitted Date */}
-                    <td className="py-3.5 px-4 text-xs text-slate-500">
-                      <div>
-                        {new Date(enq.created_at).toLocaleDateString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        {new Date(enq.created_at).toLocaleTimeString("en-IN", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </div>
-                    </td>
-
-                    {/* Status */}
-                    <td className="py-3.5 px-4">
-                      {getStatusBadge(enq.status)}
-                    </td>
-
-                    {/* Actions */}
-                    <td className="py-3.5 px-4 text-right">
+                    <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => handleOpenDetail(enq)}
-                        className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
+                        onClick={() => openDetail(enq)}
+                        className="px-3 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-100"
                       >
-                        View & Update
+                        Manage
                       </button>
+                      {!enq.converted_student_id && enq.status !== "converted" && (
+                        <button
+                          type="button"
+                          onClick={() => handleConvertToAdmission(enq.id)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          Admit Student
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        ) : (
-          <div className="text-center py-16">
-            <MessageSquare className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-            <h4 className="text-sm font-semibold text-slate-800">No Admission Enquiries Found</h4>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1">
-              Enquiries submitted through your school's website enquiry form will appear here with instant contact details.
-            </p>
-          </div>
         )}
       </div>
+        </>
+      )}
 
-      {/* DETAIL & STATUS UPDATE MODAL */}
-      {activeEnquiry && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
-          <div className="bg-white rounded-xl max-w-lg w-full p-6 shadow-xl space-y-5 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold text-slate-900">
-                Admission Lead Details
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActiveEnquiry(null)}
-                className="text-slate-400 hover:text-slate-600"
-              >
+      {active && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex justify-end">
+          <div className="bg-white w-full max-w-lg h-full flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">{active.parent_name}</h3>
+                <p className="text-xs text-slate-500">
+                  {active.class_grade} • {active.phone}
+                </p>
+              </div>
+              <button type="button" onClick={() => setActive(null)} className="p-1.5 rounded-lg hover:bg-slate-100">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Candidate & Parent Info */}
-            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500 uppercase">
-                  Seeking Admission For
-                </span>
-                <span className="text-xs font-bold text-blue-700 bg-blue-100/70 px-2.5 py-0.5 rounded">
-                  Class {activeEnquiry.class_grade}
-                </span>
-              </div>
-
-              <div className="text-sm font-bold text-slate-900">
-                {activeEnquiry.student_name ? (
-                  <span>Student: {activeEnquiry.student_name}</span>
-                ) : (
-                  <span>Parent/Guardian: {activeEnquiry.parent_name}</span>
-                )}
-              </div>
-
-              {activeEnquiry.student_name && (
-                <div className="text-xs text-slate-600">
-                  Parent / Guardian: {activeEnquiry.parent_name}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {active.message && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-700">
+                  <div className="text-xs font-semibold text-slate-500 mb-1">Parent Message</div>
+                  {active.message}
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <span className="text-slate-400">Phone: </span>
-                  <a
-                    href={`tel:${activeEnquiry.phone}`}
-                    className="font-mono text-blue-600 font-semibold"
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Pipeline Status</label>
+                  <select
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
                   >
-                    {activeEnquiry.phone}
-                  </a>
+                    {STATUS_OPTIONS.filter((o) => o.value !== "all").map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
-                  <span className="text-slate-400">Email: </span>
-                  <span className="text-slate-700">
-                    {activeEnquiry.email || "Not provided"}
-                  </span>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Assign Staff</label>
+                  <select
+                    value={editAssignedTo}
+                    onChange={(e) => setEditAssignedTo(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="">Unassigned</option>
+                    {staffMembers.map((st) => (
+                      <option key={st.auth_id} value={st.auth_id}>
+                        {st.full_name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
-            </div>
 
-            {/* Parent Message */}
-            {activeEnquiry.message && (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Message from Parent
+                <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5" /> Follow-up Date & Time
                 </label>
-                <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-700 leading-relaxed italic">
-                  "{activeEnquiry.message}"
-                </div>
+                <input
+                  type="datetime-local"
+                  value={editFollowUp}
+                  onChange={(e) => setEditFollowUp(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
               </div>
-            )}
 
-            {/* Update Status */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Update Enquiry Pipeline Status
-              </label>
-              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                {(["new", "contacted", "follow-up", "converted", "closed"] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setNewStatus(st)}
-                    className={`py-1.5 px-2 text-xs font-semibold rounded-lg capitalize border transition-all ${
-                      newStatus === st
-                        ? "bg-blue-600 text-white border-blue-600 shadow-sm"
-                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Internal Staff Notes */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Internal Notes & Follow-up History
-              </label>
-              <textarea
-                rows={3}
-                value={internalNotes}
-                onChange={(e) => setInternalNotes(e.target.value)}
-                placeholder="Staff notes (e.g. Called parent on 18th Nov. Campus visit scheduled for Saturday)..."
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            {/* Authorized Admission Conversion Link */}
-            <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-lg flex items-center justify-between">
               <div>
-                <div className="text-xs font-bold text-emerald-900">
-                  Ready to enroll student?
-                </div>
-                <div className="text-[11px] text-emerald-700">
-                  Launch the official admission wizard with student credentials.
-                </div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Internal Counselor Notes</label>
+                <textarea
+                  rows={3}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="Staff notes (e.g. Called parent, campus tour scheduled)..."
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
               </div>
-              <Link
-                to="/admin/students/new"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 px-3 py-1.5 rounded-lg hover:bg-emerald-50"
-              >
-                Admission Wizard <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
 
-            {/* Modal Actions */}
-            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setActiveEnquiry(null)}
-                className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                disabled={isUpdating}
-                onClick={handleSaveStatus}
-                className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm disabled:opacity-60"
-              >
-                {isUpdating ? "Saving..." : "Save Status & Notes"}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isUpdating}
+                  onClick={handleSaveUpdate}
+                  className="flex-1 py-2.5 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-60"
+                >
+                  {isUpdating ? "Saving..." : "Save Enquiry Update"}
+                </button>
+                {!active.converted_student_id && active.status !== "converted" && (
+                  <button
+                    type="button"
+                    onClick={() => handleConvertToAdmission(active.id)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    Convert to Admission
+                  </button>
+                )}
+              </div>
+
+              <div className="pt-4 border-t border-slate-200 space-y-2.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Activity Log ({activities.length})
+                </h4>
+                {activities.length === 0 ? (
+                  <p className="text-xs text-slate-400">No logged status updates yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {activities.map((a) => (
+                      <div key={a.id} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                        <div className="font-semibold text-slate-800 capitalize">
+                          {a.activity_type.replace(/_/g, " ")}
+                          {a.new_status ? ` → ${a.new_status.replace(/_/g, " ")}` : ""}
+                        </div>
+                        {a.note && <div className="text-slate-600 mt-0.5">{a.note}</div>}
+                        <div className="text-[10px] text-slate-400 mt-1">
+                          {new Date(a.created_at).toLocaleString("en-IN")}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

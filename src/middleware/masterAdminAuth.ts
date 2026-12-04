@@ -164,6 +164,7 @@ export async function resolvePlatformAdminByAuthId(
   if (
     authEmail &&
     (authEmail.toLowerCase() === "myzkool.official@gmail.com" ||
+      authEmail.toLowerCase() === "khaqan@myzkool.in" ||
       authEmail.toLowerCase() === "khaqan@myzkool.com" ||
       authEmail.toLowerCase().startsWith("admin@myzkool"))
   ) {

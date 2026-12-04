@@ -2826,6 +2826,74 @@ export async function createLateFeeRule(
   return { rule };
 }
 
+export async function updateLateFeeRule(
+  schoolId: string,
+  ruleId: string,
+  updates: Partial<LateFeeRuleInput> & { is_active?: boolean }
+): Promise<{ rule?: LateFeeRule; error?: string }> {
+  const payload = {
+    ...(updates.name !== undefined ? { name: updates.name } : {}),
+    ...(updates.fee_head_ids !== undefined ? { fee_head_ids: updates.fee_head_ids ?? null } : {}),
+    ...(updates.method !== undefined ? { method: updates.method } : {}),
+    ...(updates.value !== undefined ? { value: updates.value } : {}),
+    ...(updates.grace_days !== undefined ? { grace_days: updates.grace_days } : {}),
+    ...(updates.max_cap_paise !== undefined ? { max_cap_paise: updates.max_cap_paise ?? null } : {}),
+    ...(updates.is_active !== undefined ? { is_active: updates.is_active } : {}),
+    updated_at: now(),
+  };
+
+  if (isSupabaseConfigured) {
+    try {
+      const { data, error } = await supabase
+        .from("late_fee_rules")
+        .update(payload)
+        .eq("school_id", schoolId)
+        .eq("id", ruleId)
+        .select()
+        .single();
+      if (error) throw error;
+      return { rule: data as LateFeeRule };
+    } catch (e: any) {
+      return { error: e.message };
+    }
+  }
+
+  const all = lsGet<LateFeeRule>(LATE_FEE_RULES_KEY(schoolId));
+  let updated: LateFeeRule | undefined;
+  const next = all.map((r) => {
+    if (r.id === ruleId) {
+      updated = { ...r, ...payload };
+      return updated;
+    }
+    return r;
+  });
+  lsSet(LATE_FEE_RULES_KEY(schoolId), next);
+  return updated ? { rule: updated } : { error: "Late fee rule not found." };
+}
+
+export async function deleteLateFeeRule(
+  schoolId: string,
+  ruleId: string
+): Promise<{ success: boolean; error?: string }> {
+  if (isSupabaseConfigured) {
+    try {
+      const { error } = await supabase
+        .from("late_fee_rules")
+        .delete()
+        .eq("school_id", schoolId)
+        .eq("id", ruleId);
+      if (error) throw error;
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e.message };
+    }
+  }
+
+  const all = lsGet<LateFeeRule>(LATE_FEE_RULES_KEY(schoolId));
+  lsSet(LATE_FEE_RULES_KEY(schoolId), all.filter((r) => r.id !== ruleId));
+  return { success: true };
+}
+
 /** Human-readable description of a late fee rule */
 export function describeLateFeeRule(rule: LateFeeRule): string {
   const val = rule.method === "percent_once" ? `${rule.value}%` : `₹${rule.value / 100}`;

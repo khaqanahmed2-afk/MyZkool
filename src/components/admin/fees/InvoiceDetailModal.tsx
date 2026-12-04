@@ -18,7 +18,7 @@ export function InvoiceDetailModal({
   if (!isOpen || !invoice) return null;
 
   const handlePrint = () => {
-    const html = generateInvoiceHTML(invoice, { name: schoolName || "Sunrise International School" });
+    const html = generateInvoiceHTML(invoice, { name: schoolName || "School" });
     const win = window.open("", "_blank");
     if (win) {
       win.document.write(html);

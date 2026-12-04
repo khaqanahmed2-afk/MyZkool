@@ -97,10 +97,10 @@ async function runTestSuite() {
   const mockReceipts = [
     { id: "rec-1", school_id: schoolA, student_id: "std-1", receipt_no: "REC-2026-001", receipt_date: today, created_at: `${today}T09:00:00Z`, total_paise: 650000, status: "active", academic_year_id: year2026 },
     { id: "rec-2", school_id: schoolA, student_id: "std-2", receipt_no: "REC-2026-002", receipt_date: today, created_at: `${today}T10:00:00Z`, total_paise: 480000, status: "active", academic_year_id: year2026 },
-    { id: "rec-3", school_id: schoolA, student_id: "std-3", receipt_no: "REC-2026-003", receipt_date: `${currentMonth}-05`, created_at: `${currentMonth}-05T11:00:00Z`, total_paise: 550000, status: "active", academic_year_id: year2026 },
-    { id: "rec-4", school_id: schoolA, student_id: "std-4", receipt_no: "REC-2026-004", receipt_date: `${currentMonth}-10`, created_at: `${currentMonth}-10T12:00:00Z`, total_paise: 530000, status: "active", academic_year_id: year2026 },
-    { id: "rec-5", school_id: schoolA, student_id: "std-5", receipt_no: "REC-2026-005", receipt_date: `${currentMonth}-12`, created_at: `${currentMonth}-12T14:00:00Z`, total_paise: 320000, status: "cancelled", academic_year_id: year2026, remarks: "Duplicate entry voided by admin" },
-    { id: "rec-6", school_id: schoolA, student_id: "std-6", receipt_no: "REC-2026-006", receipt_date: `${currentMonth}-15`, created_at: `${currentMonth}-15T15:00:00Z`, total_paise: 10000, status: "active", academic_year_id: year2026 },
+    { id: "rec-3", school_id: schoolA, student_id: "std-3", receipt_no: "REC-2026-003", receipt_date: `${currentMonth}-01`, created_at: `${currentMonth}-01T11:00:00Z`, total_paise: 550000, status: "active", academic_year_id: year2026 },
+    { id: "rec-4", school_id: schoolA, student_id: "std-4", receipt_no: "REC-2026-004", receipt_date: `${currentMonth}-01`, created_at: `${currentMonth}-01T12:00:00Z`, total_paise: 530000, status: "active", academic_year_id: year2026 },
+    { id: "rec-5", school_id: schoolA, student_id: "std-5", receipt_no: "REC-2026-005", receipt_date: `${currentMonth}-01`, created_at: `${currentMonth}-01T14:00:00Z`, total_paise: 320000, status: "cancelled", academic_year_id: year2026, remarks: "Duplicate entry voided by admin" },
+    { id: "rec-6", school_id: schoolA, student_id: "std-6", receipt_no: "REC-2026-006", receipt_date: `${currentMonth}-01`, created_at: `${currentMonth}-01T15:00:00Z`, total_paise: 10000, status: "active", academic_year_id: year2026 },
   ];
 
   const mockPayments = [

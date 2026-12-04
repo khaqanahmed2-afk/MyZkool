@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../../context/AuthContext";
 import { getRefunds, requestRefund, approveRefund, payRefund } from "../../../services/refundService";
+import { supabase, isSupabaseConfigured } from "../../../lib/supabase";
 import type { FeeRefund } from "../../../types/feeOperations";
 import { FeeNavHeader } from "../../../components/admin/fees/FeeNavHeader";
 
@@ -21,35 +22,45 @@ function fmt(paise: number): string {
 }
 
 export default function RefundsPage() {
-  const { schoolId, user } = useAuth();
+  const { schoolId, user, currentAcademicYear } = useAuth();
   const navigate = useNavigate();
 
   const [refunds, setRefunds] = useState<FeeRefund[]>([]);
+  const [studentsList, setStudentsList] = useState<Array<{ id: string; first_name: string; last_name: string; admission_no: string }>>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>("all");
 
   // Modal state
   const [showRequestModal, setShowRequestModal] = useState(false);
-  const studentIdRef = useRef("");
+  const [selectedStudentId, setSelectedStudentId] = useState("");
   const [amountRs, setAmountRs] = useState("");
   const [reason, setReason] = useState("");
   const [mode, setMode] = useState<"cash" | "bank_transfer" | "cheque" | "upi">("cash");
-  const yearIdRef = useRef("");
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
-    if (!schoolId) return;
-    const years = JSON.parse(localStorage.getItem(`myzkool_academic_years_${schoolId}`) || "[]");
-    const cur = years.find((y: any) => y.is_current);
-    if (cur) yearIdRef.current = cur.id;
+    if (!schoolId || !isSupabaseConfigured) return;
+    supabase
+      .from("students")
+      .select("id, first_name, last_name, admission_no")
+      .eq("school_id", schoolId)
+      .is("deleted_at", null)
+      .order("first_name")
+      .then(({ data }) => {
+        if (data) setStudentsList(data as any);
+      });
   }, [schoolId]);
 
   const loadRefunds = useCallback(async () => {
     if (!schoolId) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await getRefunds(schoolId);
       setRefunds(data);
+    } catch (err: any) {
+      setLoadError(err?.message || "Failed to load fee refunds.");
     } finally {
       setLoading(false);
     }
@@ -65,7 +76,16 @@ export default function RefundsPage() {
   });
 
   const handleCreateRefund = async () => {
-    if (!schoolId || !yearIdRef.current) return;
+    if (!schoolId) return;
+    const ayId = currentAcademicYear?.id;
+    if (!ayId) {
+      setErrorMsg("No active academic year found. Please select or activate an academic year first.");
+      return;
+    }
+    if (!selectedStudentId) {
+      setErrorMsg("Please select a student for the refund.");
+      return;
+    }
     const paise = parseFloat(amountRs) ? Math.round(parseFloat(amountRs) * 100) : 0;
     if (paise <= 0) {
       setErrorMsg("Please enter a valid refund amount");
@@ -77,8 +97,8 @@ export default function RefundsPage() {
     }
 
     const res = await requestRefund(schoolId, {
-      student_id: studentIdRef.current || "std-general",
-      academic_year_id: yearIdRef.current,
+      student_id: selectedStudentId,
+      academic_year_id: ayId,
       amount_paise: paise,
       reason,
       payment_mode: mode,
@@ -88,7 +108,8 @@ export default function RefundsPage() {
       setShowRequestModal(false);
       setAmountRs("");
       setReason("");
-      studentIdRef.current = "";
+      setSelectedStudentId("");
+      setErrorMsg("");
       await loadRefunds();
     } else {
       setErrorMsg(res.error || "Failed to submit refund request");
@@ -128,6 +149,22 @@ export default function RefundsPage() {
           </button>
         }
       />
+
+      {loadError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-center justify-between text-xs text-rose-800">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadRefunds}
+            className="px-3 py-1 rounded-lg bg-white border border-rose-200 font-semibold hover:bg-rose-100 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex border-b border-[#E6EAF3] bg-white rounded-t-2xl px-4 pt-2">
@@ -234,6 +271,24 @@ export default function RefundsPage() {
             </div>
 
             <div className="space-y-3">
+              <div>
+                <label htmlFor="refundspage-student" className="block text-xs font-semibold text-slate-700 mb-1">Student</label>
+                <select
+                  id="refundspage-student"
+                  aria-label="Student"
+                  value={selectedStudentId}
+                  onChange={e => setSelectedStudentId(e.target.value)}
+                  className="w-full text-xs border border-slate-200 rounded-lg p-2.5 bg-white focus:outline-none focus:border-[#2158E0]"
+                >
+                  <option value="">Select a student...</option>
+                  {studentsList.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {`${st.first_name || ""} ${st.last_name || ""}`.trim()} ({st.admission_no})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label htmlFor="refundspage-amount" className="block text-xs font-semibold text-slate-700 mb-1">Amount (₹)</label>
                 <input id="refundspage-amount"

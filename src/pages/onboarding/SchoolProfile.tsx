@@ -840,7 +840,7 @@ export default function SchoolProfile({ forceNewSchool = false }: { forceNewScho
                     className="w-full py-2.5 px-2 text-sm text-[#141A2E] placeholder-[#94A3B8] focus:outline-hidden font-mono tracking-tight"
                   />
                   <span className="pr-3.5 text-xs font-semibold text-[#5B6478] select-none bg-[#F8FAFC] py-2.5 px-3 border-l border-[#E2E8F0]">
-                    .myzkool.com
+                    .myzkool.in
                   </span>
                 </div>
 

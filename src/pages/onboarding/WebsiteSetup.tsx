@@ -193,7 +193,7 @@ export default function WebsiteSetup() {
 
   const handleCopySubdomain = () => {
     if (!school) return;
-    navigator.clipboard.writeText(`https://${school.subdomain}.myzkool.com`);
+    navigator.clipboard.writeText(`https://${school.subdomain}.myzkool.in`);
     setSubdomainCopied(true);
     setTimeout(() => setSubdomainCopied(false), 2500);
   };
@@ -543,7 +543,7 @@ export default function WebsiteSetup() {
                 <div className="flex items-center gap-2">
                   <Globe className="w-4 h-4 text-[#2158E0] shrink-0" />
                   <span className="text-sm font-semibold font-mono text-[#141A2E] truncate">
-                    https://{school.subdomain}.myzkool.com
+                    https://{school.subdomain}.myzkool.in
                   </span>
                 </div>
                 <p className="text-[11px] text-[#5B6478]">
@@ -637,7 +637,7 @@ export default function WebsiteSetup() {
                     <div className="flex-1 flex items-center px-3.5 py-2.5 rounded-xl border border-[#E6EAF3] bg-slate-50 text-sm font-mono text-[#141A2E]">
                       <span className="text-[#94A3B8]">https://</span>
                       <span className="font-semibold text-[#2158E0]">{school.subdomain}</span>
-                      <span className="text-[#94A3B8]">.myzkool.com</span>
+                      <span className="text-[#94A3B8]">.myzkool.in</span>
                     </div>
                     <button
                       type="button"

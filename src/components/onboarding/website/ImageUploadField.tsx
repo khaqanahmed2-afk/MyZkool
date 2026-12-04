@@ -1,6 +1,7 @@
 import React, { useState, useRef } from "react";
-import { Upload, X, RefreshCw, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Upload, X, RefreshCw, AlertCircle, CheckCircle2, Image as ImageIcon } from "lucide-react";
 import { uploadWebsiteAsset } from "../../../services/websiteService";
+import { MediaPickerModal } from "../../website/MediaPickerModal";
 
 interface ImageUploadFieldProps {
   label: string;
@@ -26,6 +27,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [isPickerOpen, setIsPickerOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileProcess = async (file: File) => {
@@ -127,6 +129,16 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
             <button
               type="button"
               disabled={isUploading}
+              onClick={() => setIsPickerOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-xs font-medium text-[#141A2E] transition-colors cursor-pointer disabled:opacity-50"
+              title="Choose from Media Library"
+            >
+              <ImageIcon className="w-3 h-3 text-[#2158E0]" />
+              <span className="hidden sm:inline">Library</span>
+            </button>
+            <button
+              type="button"
+              disabled={isUploading}
               onClick={() => fileInputRef.current?.click()}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-xs font-medium text-[#141A2E] transition-colors cursor-pointer disabled:opacity-50"
               title="Replace image"
@@ -149,44 +161,64 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
           </div>
         </div>
       ) : (
-        <div role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { (e.currentTarget as HTMLElement).click(); } }}
-          onDrop={handleDrop}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onClick={() => fileInputRef.current?.click()}
-          className={`border-2 border-dashed rounded-xl p-4 sm:p-5 text-center cursor-pointer transition-colors ${
-            isDragOver
-              ? "border-[#2158E0] bg-blue-50/50"
-              : "border-[#E2E8F0] hover:border-[#CBD5E1] bg-slate-50/50 hover:bg-slate-50"
-          }`}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/jpg"
-            className="hidden"
-            onChange={handleInputChange}
-          />
-          {isUploading ? (
-            <div className="py-2 flex flex-col items-center gap-2">
-              <div className="w-6 h-6 border-2 border-[#2158E0] border-t-transparent rounded-full animate-spin" />
-              <span className="text-xs font-medium text-[#2158E0]">Uploading image...</span>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center gap-1.5">
-              <div className="w-9 h-9 rounded-full bg-blue-50 text-[#2158E0] flex items-center justify-center">
-                <Upload className="w-4 h-4" />
+        <div className="space-y-2">
+          <div role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { (e.currentTarget as HTMLElement).click(); } }}
+            onDrop={handleDrop}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onClick={() => fileInputRef.current?.click()}
+            className={`border-2 border-dashed rounded-xl p-4 sm:p-5 text-center cursor-pointer transition-colors ${
+              isDragOver
+                ? "border-[#2158E0] bg-blue-50/50"
+                : "border-[#E2E8F0] hover:border-[#CBD5E1] bg-slate-50/50 hover:bg-slate-50"
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/jpg"
+              className="hidden"
+              onChange={handleInputChange}
+            />
+            {isUploading ? (
+              <div className="py-2 flex flex-col items-center gap-2">
+                <div className="w-6 h-6 border-2 border-[#2158E0] border-t-transparent rounded-full animate-spin" />
+                <span className="text-xs font-medium text-[#2158E0]">Uploading image...</span>
               </div>
-              <p className="text-xs font-medium text-[#141A2E]">
-                Click to browse or drag & drop photo
-              </p>
-              <p className="text-[11px] text-[#94A3B8]">
-                Supports JPG, PNG, WebP up to 5MB
-              </p>
-            </div>
-          )}
+            ) : (
+              <div className="flex flex-col items-center gap-1.5">
+                <div className="w-9 h-9 rounded-full bg-blue-50 text-[#2158E0] flex items-center justify-center">
+                  <Upload className="w-4 h-4" />
+                </div>
+                <p className="text-xs font-medium text-[#141A2E]">
+                  Click to browse or drag & drop photo
+                </p>
+                <p className="text-[11px] text-[#94A3B8]">
+                  Supports JPG, PNG, WebP up to 5MB
+                </p>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsPickerOpen(true)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2158E0] hover:underline cursor-pointer"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            <span>Or select from Media Library</span>
+          </button>
         </div>
       )}
+
+      <MediaPickerModal
+        isOpen={isPickerOpen}
+        onClose={() => setIsPickerOpen(false)}
+        accept="image"
+        defaultCategory={category}
+        onSelect={(media) => {
+          onChange(media.file_url);
+        }}
+      />
     </div>
   );
 };

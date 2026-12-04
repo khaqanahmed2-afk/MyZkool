@@ -93,6 +93,22 @@ export function getStatusBadgeConfig(statusRaw?: string | null): {
     };
   }
 
+  if (s === "due today" || s === "due_today") {
+    return {
+      label: "Due Today",
+      category: "partial",
+      className: "bg-amber-50 text-amber-800 border border-amber-200/80 font-semibold",
+    };
+  }
+
+  if (s === "cancelled" || s === "bounced") {
+    return {
+      label: s === "bounced" ? "Bounced" : "Cancelled",
+      category: "overdue",
+      className: "bg-slate-100 text-slate-500 border border-slate-200 line-through",
+    };
+  }
+
   if (s === "pending" || s === "unpaid") {
     return {
       label: "Pending",

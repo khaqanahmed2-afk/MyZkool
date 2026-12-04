@@ -14,6 +14,7 @@ import { getSchoolInvoices } from "./invoiceService";
 import { formatPaiseCompact } from "../lib/amountInWords";
 import type {
   DuesReminderRow,
+  StudentGroupedDueRow,
   DuesSummaryMetrics,
   ReminderTemplate,
   ReminderDispatchLog,
@@ -142,6 +143,7 @@ export async function loadDuesAndRemindersData(
   options: { academicYearId?: string } = {}
 ): Promise<{
   rows: DuesReminderRow[];
+  studentRows: StudentGroupedDueRow[];
   metrics: DuesSummaryMetrics;
   classes: { id: string; name: string }[];
   sections: { id: string; name: string; class_id: string }[];
@@ -171,83 +173,79 @@ export async function loadDuesAndRemindersData(
   let terms: any[] = [];
 
   if (isSupabaseConfigured) {
-    try {
-      const [
-        studentsCountRes,
-        studentsListRes,
-        duesRes,
-        creditsRes,
-        receiptsRes,
-        outboxRes,
-        followupsRes,
-        classesRes,
-        sectionsRes,
-        yearsRes,
-        termsRes,
-      ] = await Promise.all([
-        supabase.from("students").select("id", { count: "exact", head: true }).eq("school_id", schoolId).is("deleted_at", null),
-        supabase.from("students").select("id, first_name, last_name, admission_no, status, deleted_at").eq("school_id", schoolId).is("deleted_at", null),
-        supabase.from("student_dues").select("*").eq("school_id", schoolId),
-        supabase.from("fee_credits").select("student_id, remaining_paise").eq("school_id", schoolId),
-        supabase.from("fee_receipts").select("id, total_paise, status, academic_year_id, receipt_date").eq("school_id", schoolId),
-        supabase.from("notification_outbox").select("*").eq("school_id", schoolId),
-        supabase.from("fee_followups").select("*").eq("school_id", schoolId),
-        supabase.from("classes").select("id, name").eq("school_id", schoolId).order("name"),
-        supabase.from("sections").select("id, name, class_id").eq("school_id", schoolId).order("name"),
-        supabase.from("academic_years").select("id, label, is_current").eq("school_id", schoolId),
-        supabase.from("fee_terms").select("id, name, term_code").eq("school_id", schoolId),
-      ]);
+    let duesQ = supabase.from("student_dues").select("*").eq("school_id", schoolId);
+    if (options.academicYearId) duesQ = duesQ.eq("academic_year_id", options.academicYearId);
 
-      totalStudentsCount = studentsCountRes.count || 0;
-      rawStudents = studentsListRes.data || [];
-      rawDues = duesRes.data || [];
-      rawCredits = creditsRes.data || [];
-      rawReceipts = receiptsRes.data || [];
-      outboxItems = outboxRes.data || [];
-      followups = (followupsRes.data || []) as FeeFollowup[];
-      classes = classesRes.data || [];
-      sections = sectionsRes.data || [];
-      academicYears = (yearsRes.data || []).map((y: any) => ({
-        id: y.id,
-        name: y.label || y.name || "Academic Year",
-        label: y.label || y.name || "Academic Year",
-        is_current: Boolean(y.is_current),
-      }));
-      terms = termsRes.data || [];
-    } catch (err) {
-      console.warn("Notice: Falling back to local storage caches for metadata", err);
+    let creditsQ = supabase
+      .from("fee_credits")
+      .select("student_id, remaining_paise, academic_year_id")
+      .eq("school_id", schoolId)
+      .gt("remaining_paise", 0);
+    if (options.academicYearId) {
+      creditsQ = creditsQ.or(`academic_year_id.is.null,academic_year_id.eq.${options.academicYearId}`);
     }
-  }
 
-  // Fallback to local storage if DB empty or offline
-  if (rawStudents.length === 0) {
+    let receiptsQ = supabase
+      .from("fee_receipts")
+      .select("id, total_paise, status, academic_year_id, receipt_date")
+      .eq("school_id", schoolId);
+    if (options.academicYearId) receiptsQ = receiptsQ.eq("academic_year_id", options.academicYearId);
+
+    const [
+      studentsCountRes,
+      studentsListRes,
+      duesRes,
+      creditsRes,
+      receiptsRes,
+      outboxRes,
+      followupsRes,
+      classesRes,
+      sectionsRes,
+      yearsRes,
+      termsRes,
+    ] = await Promise.all([
+      supabase.from("students").select("id", { count: "exact", head: true }).eq("school_id", schoolId).is("deleted_at", null),
+      supabase.from("students").select("id, first_name, last_name, admission_no, status, deleted_at").eq("school_id", schoolId).is("deleted_at", null),
+      duesQ,
+      creditsQ,
+      receiptsQ,
+      supabase.from("notification_outbox").select("*").eq("school_id", schoolId),
+      supabase.from("fee_followups").select("*").eq("school_id", schoolId),
+      supabase.from("classes").select("id, name, sort_order").eq("school_id", schoolId).order("sort_order", { ascending: true }).order("name", { ascending: true }),
+      supabase.from("sections").select("id, name, class_id").eq("school_id", schoolId).order("name"),
+      supabase.from("academic_years").select("id, label, start_date, is_current").eq("school_id", schoolId).order("start_date", { ascending: false }),
+      supabase.from("fee_terms").select("id, name, term_code").eq("school_id", schoolId),
+    ]);
+
+    if (duesRes.error) throw new Error(duesRes.error.message || "Failed to load student dues.");
+    if (studentsListRes.error) throw new Error(studentsListRes.error.message || "Failed to load student records.");
+
+    totalStudentsCount = studentsCountRes.count || 0;
+    rawStudents = studentsListRes.data || [];
+    rawDues = duesRes.data || [];
+    rawCredits = creditsRes.data || [];
+    rawReceipts = receiptsRes.data || [];
+    outboxItems = outboxRes.data || [];
+    followups = (followupsRes.data || []) as FeeFollowup[];
+    classes = classesRes.data || [];
+    sections = sectionsRes.data || [];
+    academicYears = (yearsRes.data || []).map((y: any) => ({
+      id: y.id,
+      name: y.label || "Academic Year",
+      label: y.label || "Academic Year",
+      is_current: Boolean(y.is_current),
+    }));
+    terms = termsRes.data || [];
+  } else {
     rawStudents = lsGet<any>(`myzkool_students_${schoolId}`).filter((s: any) => !s.deleted_at);
-  }
-  if (totalStudentsCount === 0) {
     totalStudentsCount = rawStudents.length;
-  }
-  if (rawDues.length === 0) {
     rawDues = lsGet<any>(`myzkool_student_dues_${schoolId}`);
-  }
-  if (rawCredits.length === 0) {
     rawCredits = lsGet<any>(`myzkool_fee_credits_${schoolId}`);
-  }
-  if (rawReceipts.length === 0) {
     rawReceipts = lsGet<any>(`myzkool_fee_receipts_${schoolId}`);
-  }
-  if (outboxItems.length === 0) {
     outboxItems = lsGet<any>(`myzkool_notification_outbox_${schoolId}`);
-  }
-  if (followups.length === 0) {
     followups = lsGet<FeeFollowup>(`myzkool_fee_followups_${schoolId}`);
-  }
-  if (classes.length === 0) {
     classes = lsGet<any>(`myzkool_classes_${schoolId}`);
-  }
-  if (sections.length === 0) {
     sections = lsGet<any>(`myzkool_sections_${schoolId}`);
-  }
-  if (academicYears.length === 0) {
     const cachedYears = lsGet<any>(`myzkool_academic_years_${schoolId}`);
     academicYears = cachedYears.map((y: any) => ({
       id: y.id,
@@ -255,15 +253,17 @@ export async function loadDuesAndRemindersData(
       label: y.label || y.name || "Academic Year",
       is_current: Boolean(y.is_current),
     }));
-  }
-  if (terms.length === 0) {
     terms = lsGet<any>(`myzkool_fee_terms_${schoolId}`);
   }
+
+  const scopedCredits = options.academicYearId
+    ? rawCredits.filter((c) => !c.academic_year_id || c.academic_year_id === options.academicYearId)
+    : rawCredits;
 
   // Authoritative financial calculations
   const authSummary = computeAuthoritativeFinancialSummary({
     dues: rawDues,
-    credits: rawCredits,
+    credits: scopedCredits,
     receipts: rawReceipts,
     students: rawStudents,
     academicYearId: options.academicYearId,
@@ -396,11 +396,123 @@ export async function loadDuesAndRemindersData(
     });
   }
 
+  // Group invoice rows into one consolidated student row per student
+  const creditByStudent = new Map<string, number>();
+  for (const c of scopedCredits) {
+    const rem = Number(c.remaining_paise) || 0;
+    if (rem > 0) creditByStudent.set(c.student_id, (creditByStudent.get(c.student_id) || 0) + rem);
+  }
+
+  const studentMapGroup = new Map<string, StudentGroupedDueRow>();
+  for (const r of rows) {
+    let grp = studentMapGroup.get(r.studentId);
+    if (!grp) {
+      const grossPend = r.rawInvoice ? 0 : r.balancePaise;
+      grp = {
+        id: `stu_${r.studentId}`,
+        studentId: r.studentId,
+        studentName: r.studentName,
+        admissionNo: r.admissionNo,
+        classId: r.rawInvoice?.class_id,
+        className: r.className,
+        sectionName: r.sectionName,
+        classSection: r.classSection,
+        academicYearId: r.academicYearId,
+        academicYearName: r.academicYearName,
+        grossPendingPaise: 0,
+        advanceCreditPaise: creditByStudent.get(r.studentId) || 0,
+        netPayablePaise: 0,
+        overduePaise: 0,
+        upcomingPaise: 0,
+        invoicesCount: 0,
+        pendingInvoicesCount: 0,
+        overdueInvoicesCount: 0,
+        earliestDueDate: r.dueDate,
+        earliestDueDateIso: r.dueDateIso,
+        daysOverdue: 0,
+        status: "paid",
+        parentName: r.parentName,
+        parentPhone: r.parentPhone,
+        hasValidPhone: r.hasValidPhone,
+        reminderStatus: r.reminderStatus,
+        reminderCount: 0,
+        lastReminderAt: r.lastReminderAt,
+        followupNote: r.followupNote,
+        promiseDate: r.promiseDate,
+        avatarBg: r.avatarBg,
+        avatarInitials: r.avatarInitials,
+        invoices: [],
+      };
+      studentMapGroup.set(r.studentId, grp);
+      void grossPend;
+    }
+
+    grp.invoices.push(r);
+    grp.invoicesCount += 1;
+    grp.grossPendingPaise += r.rawInvoice?.balance_paise || 0;
+    grp.netPayablePaise += r.balancePaise;
+    if (r.balancePaise > 0) {
+      grp.pendingInvoicesCount += 1;
+      if (r.status === "overdue") {
+        grp.overduePaise += r.balancePaise;
+        grp.overdueInvoicesCount += 1;
+      } else {
+        grp.upcomingPaise += r.balancePaise;
+      }
+      if (!grp.earliestDueDateIso || r.dueDateIso < grp.earliestDueDateIso) {
+        grp.earliestDueDateIso = r.dueDateIso;
+        grp.earliestDueDate = r.dueDate;
+      }
+      if (r.daysOverdue > grp.daysOverdue) {
+        grp.daysOverdue = r.daysOverdue;
+      }
+    }
+    grp.reminderCount = Math.max(grp.reminderCount, r.reminderCount);
+    if (r.lastReminderAt && (!grp.lastReminderAt || r.lastReminderAt > grp.lastReminderAt)) {
+      grp.lastReminderAt = r.lastReminderAt;
+      grp.reminderStatus = r.reminderStatus;
+    }
+  }
+
+  for (const grp of studentMapGroup.values()) {
+    const authStu = authSummary.studentsMap.get(grp.studentId);
+    if (authStu) {
+      grp.grossPendingPaise = authStu.gross_pending_paise;
+      grp.advanceCreditPaise = authStu.advance_credit_paise;
+      grp.netPayablePaise = authStu.net_pending_paise;
+      grp.overduePaise = authStu.net_overdue_paise;
+      grp.upcomingPaise = Math.max(0, authStu.net_pending_paise - authStu.net_overdue_paise);
+    }
+
+    if (grp.netPayablePaise <= 0) {
+      grp.status = "paid";
+      grp.daysOverdue = 0;
+    } else if (grp.overduePaise > 0) {
+      grp.status = "overdue";
+    } else {
+      const pendingInvs = grp.invoices.filter((i) => i.balancePaise > 0);
+      const hasToday = pendingInvs.some((i) => i.status === "due_today");
+      const hasSoon = pendingInvs.some((i) => i.status === "due_soon");
+      const hasPartial = pendingInvs.some((i) => i.paidPaise > 0 && i.balancePaise > 0);
+      grp.status = hasToday ? "due_today" : hasPartial ? "partial" : hasSoon ? "due_soon" : "upcoming";
+    }
+  }
+
+  const studentRows = Array.from(studentMapGroup.values())
+    .filter((g) => g.netPayablePaise > 0)
+    .sort((a, b) => {
+      if (b.overduePaise !== a.overduePaise) return b.overduePaise - a.overduePaise;
+      return b.netPayablePaise - a.netPayablePaise;
+    });
+
   const metrics: DuesSummaryMetrics = {
     totalOutstandingPaise: authSummary.net_outstanding_paise,
+    grossOutstandingPaise: authSummary.total_gross_pending_paise,
+    availableCreditOffsetPaise: Math.max(0, authSummary.total_gross_pending_paise - authSummary.net_outstanding_paise),
     pendingInvoicesCount: rows.filter((r) => r.balancePaise > 0).length,
     overduePaise: authSummary.net_overdue_paise,
     overdueInvoicesCount: rows.filter((r) => r.balancePaise > 0 && r.status === "overdue").length,
+    overdueStudentsCount: authSummary.distinct_students_overdue_count,
     studentsWithDuesCount: authSummary.distinct_students_with_dues_count,
     totalStudentsCount: authSummary.total_students_count,
     remindersPendingCount,
@@ -408,6 +520,7 @@ export async function loadDuesAndRemindersData(
 
   return {
     rows,
+    studentRows,
     metrics,
     classes,
     sections,
@@ -547,27 +660,22 @@ export async function getReminderHistory(
   let outboxItems: any[] = [];
 
   if (isSupabaseConfigured) {
-    try {
-      let query = supabase
-        .from("notification_outbox")
-        .select("*")
-        .eq("school_id", schoolId)
-        .order("created_at", { ascending: false });
+    let query = supabase
+      .from("notification_outbox")
+      .select("*")
+      .eq("school_id", schoolId)
+      .order("created_at", { ascending: false });
 
-      if (options.studentId) {
-        query = query.eq("related_id", options.studentId);
-      }
-
-      const { data, error } = await query;
-      if (!error && data) {
-        outboxItems = data;
-      }
-    } catch {
-      // Fallback
+    if (options.studentId) {
+      query = query.eq("related_id", options.studentId);
     }
-  }
 
-  if (outboxItems.length === 0) {
+    const { data, error } = await query;
+    if (error) {
+      throw new Error(error.message || "Failed to load reminder dispatch history.");
+    }
+    outboxItems = data || [];
+  } else {
     outboxItems = lsGet<any>(cacheKey);
   }
 
@@ -682,7 +790,7 @@ export function interpolateTemplate(
 export async function sendBulkReminders(
   schoolId: string,
   payload: SendRemindersPayload,
-  schoolName: string = "Sunrise International School"
+  schoolName: string = "School Office"
 ): Promise<SendRemindersResult> {
   const { selectedRowIds, templateId, templateBody, channels, scheduleMode, scheduledDate, scheduledTime } = payload;
 
@@ -701,9 +809,62 @@ export async function sendBulkReminders(
     return result;
   }
 
-  // 1. Re-fetch current fresh data to prevent sending reminders for paid invoices!
+  // 1. Re-fetch current fresh data to prevent sending reminders for paid dues
   const freshData = await loadDuesAndRemindersData(schoolId);
   const freshRowMap = new Map<string, DuesReminderRow>(freshData.rows.map((r) => [r.id, r]));
+  const freshStudentMap = new Map<string, StudentGroupedDueRow>(freshData.studentRows.map((s) => [s.id, s]));
+
+  // Normalize selected targets to consolidated student or invoice records cleanly
+  const dispatchTargets: DuesReminderRow[] = [];
+  for (const rowId of selectedRowIds) {
+    const stuGroup = freshStudentMap.get(rowId) || freshStudentMap.get(`stu_${rowId}`);
+    if (stuGroup) {
+      const pendingInvs = stuGroup.invoices.filter((i) => i.balancePaise > 0);
+      const invSummary = pendingInvs.map((i) => i.invoiceNo).filter(Boolean).slice(0, 3).join(", ") || "Pending Dues";
+      dispatchTargets.push({
+        ...(stuGroup.invoices[0] || {
+          id: stuGroup.id,
+          studentId: stuGroup.studentId,
+          studentName: stuGroup.studentName,
+          admissionNo: stuGroup.admissionNo,
+          className: stuGroup.className,
+          sectionName: stuGroup.sectionName,
+          classSection: stuGroup.classSection,
+          invoiceId: stuGroup.studentId,
+          invoiceNo: invSummary,
+          billingPeriod: stuGroup.academicYearName,
+          academicYearId: stuGroup.academicYearId,
+          academicYearName: stuGroup.academicYearName,
+          grossPaise: stuGroup.grossPendingPaise,
+          concessionPaise: 0,
+          netPaise: stuGroup.grossPendingPaise,
+          paidPaise: 0,
+          balancePaise: stuGroup.netPayablePaise,
+          dueDate: stuGroup.earliestDueDate,
+          dueDateIso: stuGroup.earliestDueDateIso,
+          daysOverdue: stuGroup.daysOverdue,
+          status: stuGroup.status,
+          parentName: stuGroup.parentName,
+          parentPhone: stuGroup.parentPhone,
+          hasValidPhone: stuGroup.hasValidPhone,
+          reminderStatus: "not_sent",
+          reminderCount: stuGroup.reminderCount,
+          avatarBg: stuGroup.avatarBg,
+          avatarInitials: stuGroup.avatarInitials,
+        }),
+        id: stuGroup.id,
+        invoiceId: pendingInvs[0]?.invoiceId || stuGroup.studentId,
+        invoiceNo: pendingInvs.length > 1 ? `${invSummary}${pendingInvs.length > 3 ? ` (+${pendingInvs.length - 3})` : ""}` : invSummary,
+        balancePaise: stuGroup.netPayablePaise,
+        dueDate: stuGroup.earliestDueDate,
+        dueDateIso: stuGroup.earliestDueDateIso,
+        status: stuGroup.status,
+      });
+      continue;
+    }
+    const invRow = freshRowMap.get(rowId);
+    if (invRow) dispatchTargets.push(invRow);
+  }
 
   // Selected channel
   const channelList: ("whatsapp" | "sms")[] = [];
@@ -717,14 +878,21 @@ export async function sendBulkReminders(
     : new Date().toISOString();
 
   const outboxCacheKey = `myzkool_notification_outbox_${schoolId}`;
-  const existingOutbox = lsGet<any>(outboxCacheKey);
+  let existingOutbox: any[] = [];
+  if (isSupabaseConfigured) {
+    const { data: existingDb } = await supabase
+      .from("notification_outbox")
+      .select("dedupe_key")
+      .eq("school_id", schoolId);
+    existingOutbox = existingDb || [];
+  } else {
+    existingOutbox = lsGet<any>(outboxCacheKey);
+  }
   const existingDedupeKeys = new Set<string>(existingOutbox.map((o) => o.dedupe_key).filter(Boolean));
 
   const newOutboxEntries: any[] = [];
 
-  for (const rowId of selectedRowIds) {
-    const row = freshRowMap.get(rowId);
-    if (!row) continue;
+  for (const row of dispatchTargets) {
 
     // Safety check: Skip fully paid or zero balance invoices!
     if (row.balancePaise <= 0 || row.status === "paid") {
@@ -799,18 +967,20 @@ export async function sendBulkReminders(
     }
   }
 
-  // Insert to DB or local storage
+  // Insert to DB or offline store
   if (newOutboxEntries.length > 0) {
     if (isSupabaseConfigured) {
-      try {
-        await supabase.from("notification_outbox").insert(newOutboxEntries);
-      } catch (err) {
-        console.warn("Notice: notification_outbox insert fallback to local cache", err);
+      const { error: insertErr } = await supabase.from("notification_outbox").insert(newOutboxEntries);
+      if (insertErr) {
+        result.errors.push(insertErr.message || "Failed to queue reminders in database.");
+        result.queuedCount = 0;
+        result.scheduledCount = 0;
+        return result;
       }
+    } else {
+      const updated = [...newOutboxEntries, ...existingOutbox];
+      lsSet(outboxCacheKey, updated);
     }
-
-    const updated = [...newOutboxEntries, ...existingOutbox];
-    lsSet(outboxCacheKey, updated);
   }
 
   return result;

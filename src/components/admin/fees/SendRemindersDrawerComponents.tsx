@@ -684,12 +684,12 @@ export function SendRemindersStep4Complete({ submitResult }: Step4Props) {
 
       <div className="space-y-1">
         <h3 className="text-lg font-bold text-[#141A2E]">
-          {isScheduled ? "Reminders Scheduled Successfully" : "Reminders Dispatched"}
+          {isScheduled ? "Reminders Scheduled" : "Reminders Queued for Dispatch"}
         </h3>
         <p className="text-xs text-[#5B6478]">
           {isScheduled
             ? `${submitResult.scheduledCount} messages have been added to the automated scheduler.`
-            : `${submitResult.queuedCount} reminder messages have been queued in the notification outbox.`}
+            : `${submitResult.queuedCount} parent reminder messages have been recorded and queued in the dispatch log.`}
         </p>
       </div>
 
@@ -699,7 +699,7 @@ export function SendRemindersStep4Complete({ submitResult }: Step4Props) {
           <span className="font-bold">{submitResult.totalEligible}</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-gray-500">Queued / Dispatched:</span>
+          <span className="text-gray-500">Queued:</span>
           <span className="font-bold text-emerald-700">{submitResult.queuedCount}</span>
         </div>
         {submitResult.invalidPhoneCount > 0 && (
@@ -711,9 +711,9 @@ export function SendRemindersStep4Complete({ submitResult }: Step4Props) {
       </div>
 
       <div className="p-3 bg-blue-50/70 border border-blue-200/80 rounded-xl text-left text-xs text-blue-900">
-        <p className="font-semibold mb-0.5">Delivery Status</p>
+        <p className="font-semibold mb-0.5">Dispatch Log</p>
         <p className="text-[11px] text-blue-700">
-          Track real-time WhatsApp & SMS transmission and webhooks under the Reminder History tab.
+          Review queued entries, export follow-ups, or retry individual reminders from Reminder History.
         </p>
       </div>
     </div>

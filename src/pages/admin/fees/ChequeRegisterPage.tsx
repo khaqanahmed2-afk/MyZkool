@@ -26,6 +26,7 @@ export default function ChequeRegisterPage() {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [cheques, setCheques] = useState<ChequeItem[]>([]);
   const [activeTab, setActiveTab] = useState<"received" | "deposited" | "cleared" | "bounced">("received");
   const [searchQuery, setSearchQuery] = useState("");
@@ -41,9 +42,12 @@ export default function ChequeRegisterPage() {
   const loadCheques = useCallback(async () => {
     if (!schoolId) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await getCheques(schoolId);
       setCheques(data);
+    } catch (err: any) {
+      setLoadError(err?.message || "Failed to load cheque register.");
     } finally {
       setLoading(false);
     }
@@ -122,6 +126,22 @@ export default function ChequeRegisterPage() {
           </button>
         }
       />
+
+      {loadError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-center justify-between text-xs text-rose-800">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadCheques}
+            className="px-3 py-1 rounded-lg bg-white border border-rose-200 font-semibold hover:bg-rose-100 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex border-b border-[#E6EAF3] bg-white rounded-t-2xl px-4 pt-2">

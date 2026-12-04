@@ -1,453 +1,425 @@
 import React, { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
-import { useAuth } from "../../../hooks/useAuth";
 import {
-  getSchoolWebsite,
-  updateSchoolWebsite,
-  publishWebsite,
-  formatSchoolWebsiteUrl,
-} from "../../../services/websiteService";
-import type { SchoolWebsite } from "../../../types/website";
-import { WebsiteHeader } from "./WebsiteHeader";
-import {
-  Settings,
-  Globe,
-  CheckCircle2,
-  AlertCircle,
   Save,
   Rocket,
-  ShieldCheck,
-  Facebook,
-  Twitter,
-  Instagram,
-  Youtube,
-  Linkedin,
-  Phone,
-  Mail,
-  MapPin,
-  Lock,
-  ExternalLink,
+  EyeOff,
+  CheckCircle2,
+  AlertCircle,
+  Image as ImageIcon,
+  Wrench,
 } from "lucide-react";
+import { WebsiteHeader } from "./WebsiteHeader";
+import { websiteApiRequest } from "../../../lib/websiteApi";
+import { MediaPickerModal } from "../../../components/website/MediaPickerModal";
+import type { SchoolWebsite } from "../../../types/website";
 
 export default function WebsiteSettingsPage() {
-  const { school, profile } = useAuth();
-  const userRole = profile?.role || "school_admin";
+  const [website, setWebsite] = useState<any | null>(null);
+  const [canPublish, setCanPublish] = useState(false);
 
-  const [website, setWebsite] = useState<SchoolWebsite | null>(null);
   const [siteName, setSiteName] = useState("");
   const [tagline, setTagline] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [faviconUrl, setFaviconUrl] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [contactPhone, setContactPhone] = useState("");
+  const [officeHours, setOfficeHours] = useState("");
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
   const [state, setState] = useState("");
   const [postalCode, setPostalCode] = useState("");
+  const [mapsUrl, setMapsUrl] = useState("");
   const [admissionEnabled, setAdmissionEnabled] = useState(true);
   const [parentPortalEnabled, setParentPortalEnabled] = useState(true);
-  const [published, setPublished] = useState(false);
-
-  // Social Links
-  const [facebook, setFacebook] = useState("");
-  const [twitter, setTwitter] = useState("");
-  const [instagram, setInstagram] = useState("");
-  const [youtube, setYoutube] = useState("");
-  const [linkedin, setLinkedin] = useState("");
+  const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [maintenanceMessage, setMaintenanceMessage] = useState("");
+  const [socialLinks, setSocialLinks] = useState({
+    facebook: "",
+    twitter: "",
+    instagram: "",
+    youtube: "",
+    linkedin: "",
+  });
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<"logo" | "favicon" | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
   useEffect(() => {
-    let isMounted = true;
-    async function loadData() {
-      if (!school?.id) return;
+    (async () => {
       setIsLoading(true);
       try {
-        const { website: web } = await getSchoolWebsite(school.id);
-        if (!isMounted) return;
-        if (web) {
-          setWebsite(web);
-          setSiteName(web.site_name || school.name || "");
-          setTagline(web.tagline || "");
-          setContactEmail(web.contact_email || school.official_email || "");
-          setContactPhone(web.contact_phone || school.contact_phone || "");
-          setAddress(web.address || school.address || "");
-          setCity(web.city || school.city || "");
-          setState(web.state || school.state || "");
-          setPostalCode(web.postal_code || school.pin_code || "");
-          setAdmissionEnabled(web.admission_enabled ?? true);
-          setParentPortalEnabled(web.parent_portal_enabled ?? true);
-          setPublished(web.published ?? false);
+        const boot = await websiteApiRequest<{
+          website: any;
+          permissions?: { canPublish?: boolean };
+        }>("/bootstrap");
+        setCanPublish(Boolean(boot.permissions?.canPublish));
+        if (boot.website) {
+          const w = boot.website;
+          setWebsite(w);
+          setSiteName(w.site_name || "");
+          setTagline(w.tagline || "");
+          setLogoUrl(w.logo_url || "");
+          setFaviconUrl(w.favicon_url || "");
+          setContactEmail(w.contact_email || "");
+          setContactPhone(w.contact_phone || "");
+          setOfficeHours(w.office_hours || "");
+          setAddress(w.address || "");
+          setCity(w.city || "");
+          setState(w.state || "");
+          setPostalCode(w.postal_code || "");
+          setMapsUrl(w.google_maps_embed_url || "");
+          setAdmissionEnabled(w.admission_enabled ?? true);
+          setParentPortalEnabled(w.parent_portal_enabled ?? true);
+          setMaintenanceMode(Boolean(w.maintenance_mode));
+          setMaintenanceMessage(
+            w.maintenance_message ||
+              "Our school website is undergoing scheduled maintenance. Please check back shortly."
+          );
+          setSocialLinks({
+            facebook: w.social_links?.facebook || "",
+            twitter: w.social_links?.twitter || "",
+            instagram: w.social_links?.instagram || "",
+            youtube: w.social_links?.youtube || "",
+            linkedin: w.social_links?.linkedin || "",
+          });
         }
-      } catch (err) {
-        console.warn("Failed to load website settings:", err);
+      } catch (err: any) {
+        setFeedback({ type: "error", message: err?.message || "Failed to load settings." });
       } finally {
-        if (isMounted) setIsLoading(false);
+        setIsLoading(false);
       }
-    }
-    loadData();
-    return () => {
-      isMounted = false;
-    };
-  }, [school?.id]);
+    })();
+  }, []);
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!school?.id || !website?.id) return;
-
     setIsSaving(true);
     setFeedback(null);
     try {
-      const res = await updateSchoolWebsite({
-        schoolId: school.id,
-        websiteId: website.id,
-        input: {
+      const res = await websiteApiRequest<{ website: SchoolWebsite }>("/draft", {
+        method: "PUT",
+        body: {
           site_name: siteName.trim(),
-          tagline: tagline.trim(),
-          contact_email: contactEmail.trim(),
-          contact_phone: contactPhone.trim(),
-          address: address.trim(),
-          city: city.trim(),
-          state: state.trim(),
-          postal_code: postalCode.trim(),
+          tagline: tagline.trim() || null,
+          logo_url: logoUrl || null,
+          favicon_url: faviconUrl || null,
+          contact_email: contactEmail.trim() || null,
+          contact_phone: contactPhone.trim() || null,
+          office_hours: officeHours.trim() || null,
+          address: address.trim() || null,
+          city: city.trim() || null,
+          state: state.trim() || null,
+          postal_code: postalCode.trim() || null,
+          google_maps_embed_url: mapsUrl.trim() || null,
           admission_enabled: admissionEnabled,
           parent_portal_enabled: parentPortalEnabled,
-          published,
+          maintenance_mode: maintenanceMode,
+          maintenance_message: maintenanceMessage.trim() || null,
+          social_links: socialLinks,
         },
-        userRole,
       });
-
-      if (res.success && res.website) {
-        setWebsite(res.website);
-        setFeedback({ type: "success", message: "Website general settings updated successfully." });
-      } else {
-        setFeedback({ type: "error", message: res.error || "Failed to update settings." });
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Save failed.";
-      setFeedback({ type: "error", message: msg });
+      setWebsite(res.website);
+      setFeedback({ type: "success", message: "Website settings saved to draft." });
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Failed to save settings." });
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleTogglePublication = async (newPubState: boolean) => {
-    if (!school?.id || !website?.id) return;
+  const handlePublishToggle = async (publish: boolean) => {
     setIsPublishing(true);
     setFeedback(null);
     try {
-      const res = await publishWebsite({
-        schoolId: school.id,
-        websiteId: website.id,
-        published: newPubState,
-        userRole,
+      const endpoint = publish ? "/publish" : "/unpublish";
+      const res = await websiteApiRequest<{ website: SchoolWebsite }>(endpoint, {
+        method: "POST",
       });
-
-      if (res.success && res.website) {
-        setWebsite(res.website);
-        setPublished(newPubState);
-        setFeedback({
-          type: "success",
-          message: newPubState
-            ? "Your school website is now live and published!"
-            : "Website unpublished. Public visitors will see a draft maintenance notice.",
-        });
-      } else {
-        setFeedback({ type: "error", message: res.error || "Failed to toggle publication." });
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Publish toggle failed.";
-      setFeedback({ type: "error", message: msg });
+      setWebsite(res.website);
+      setFeedback({
+        type: "success",
+        message: publish ? "School website published live!" : "School website unpublished to draft mode.",
+      });
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Action failed." });
     } finally {
       setIsPublishing(false);
     }
   };
 
-  const publicUrl = school?.subdomain ? formatSchoolWebsiteUrl(school.subdomain) : "";
-
   return (
     <div className="space-y-6">
       <WebsiteHeader
-        title="Website Settings"
-        description="Configure general website behavior, publication status, admissions form availability, and contact information."
+        title="Website Settings & Controls"
+        description="Configure school branding assets, contact details, social links, Google Maps, maintenance mode, and publication state."
         website={website}
         actions={
-          <button
-            type="button"
-            onClick={handleSaveSettings}
-            disabled={isSaving}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 shadow-sm transition-colors disabled:opacity-60"
-          >
-            <Save className="w-4 h-4" />
-            {isSaving ? "Saving..." : "Save Changes"}
-          </button>
+          <div className="flex items-center gap-2">
+            {canPublish && website && (
+              <button
+                type="button"
+                disabled={isPublishing}
+                onClick={() => handlePublishToggle(!website.published)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg ${
+                  website.published
+                    ? "bg-amber-100 text-amber-800 hover:bg-amber-200"
+                    : "bg-emerald-600 text-white hover:bg-emerald-700"
+                }`}
+              >
+                {website.published ? <EyeOff className="w-3.5 h-3.5" /> : <Rocket className="w-3.5 h-3.5" />}
+                {website.published ? "Unpublish Site" : "Publish Website"}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={handleSave}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-60"
+            >
+              <Save className="w-4 h-4" />
+              {isSaving ? "Saving..." : "Save Settings"}
+            </button>
+          </div>
         }
       />
 
       {feedback && (
         <div
-          className={`p-4 rounded-xl border flex items-center justify-between gap-3 ${
+          className={`p-3.5 rounded-xl border flex items-center justify-between text-sm ${
             feedback.type === "success"
-              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-              : "bg-rose-50 text-rose-800 border-rose-200"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-rose-50 border-rose-200 text-rose-800"
           }`}
         >
-          <div className="flex items-center gap-2 text-sm font-medium">
-            {feedback.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-            )}
-            <span>{feedback.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="text-xs font-semibold hover:underline"
-          >
+          <span className="flex items-center gap-2">
+            {feedback.type === "success" ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+            {feedback.message}
+          </span>
+          <button type="button" onClick={() => setFeedback(null)} className="text-xs underline">
             Dismiss
           </button>
         </div>
       )}
 
-      {/* 1. Publication Lifecycle Card */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <Globe className="w-4 h-4 text-blue-600" />
-              Website Publication Status
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Control whether your school website is publicly accessible or restricted to draft preview.
-            </p>
-          </div>
-
-          <div>
-            {published ? (
-              <button
-                type="button"
-                disabled={isPublishing}
-                onClick={() => handleTogglePublication(false)}
-                className="px-3.5 py-2 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors disabled:opacity-60"
-              >
-                {isPublishing ? "Updating..." : "Unpublish Website"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={isPublishing}
-                onClick={() => handleTogglePublication(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 shadow-sm transition-colors disabled:opacity-60"
-              >
-                <Rocket className="w-3.5 h-3.5" />
-                {isPublishing ? "Publishing..." : "Publish Website Now"}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg flex items-center gap-3">
-          {published ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-          ) : (
-            <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
-          )}
-          <div className="text-xs text-slate-700">
-            {published ? (
-              <span>
-                <strong>Your website is currently Live.</strong> Prospective parents, visitors, and search engines can view all published pages at{" "}
-                <a
-                  href={publicUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-blue-600 font-mono underline"
-                >
-                  {publicUrl}
-                </a>.
-              </span>
-            ) : (
-              <span>
-                <strong>Your website is in Draft mode.</strong> Only logged-in school administrators can preview changes. Public visitors cannot view the site until you publish.
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 2. General Information Form */}
-      <form onSubmit={handleSaveSettings} className="space-y-6">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-5">
-          <h3 className="text-base font-semibold text-slate-900">
-            Website Identity & Header
-          </h3>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Display Website Name *
-              </label>
-              <input
-                type="text"
-                required
-                value={siteName}
-                onChange={(e) => setSiteName(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                School Tagline
-              </label>
-              <input
-                type="text"
-                value={tagline}
-                onChange={(e) => setTagline(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Feature & Module Toggles */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-4">
-          <h3 className="text-base font-semibold text-slate-900">
-            Public Website Feature Toggles
-          </h3>
-
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-            <div className="p-4 flex items-center justify-between gap-4 bg-white">
-              <div>
-                <div className="text-xs font-bold text-slate-900">
-                  Online Admission Enquiry Form
+      {isLoading ? (
+        <div className="p-10 text-center text-sm text-slate-500">Loading settings...</div>
+      ) : (
+        <form onSubmit={handleSave} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 space-y-6">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-xs">
+              <h3 className="text-sm font-bold text-slate-900">School Identity & Assets</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Website Title</label>
+                  <input
+                    type="text"
+                    required
+                    value={siteName}
+                    onChange={(e) => setSiteName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  Allow prospective parents to submit admission enquiries directly from your website.
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Tagline / Motto</label>
+                  <input
+                    type="text"
+                    value={tagline}
+                    onChange={(e) => setTagline(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
                 </div>
               </div>
-              <input
-                type="checkbox"
-                checked={admissionEnabled}
-                onChange={(e) => setAdmissionEnabled(e.target.checked)}
-                className="w-4 h-4 text-blue-600 rounded"
-              />
-            </div>
 
-            <div className="p-4 flex items-center justify-between gap-4 bg-white">
-              <div>
-                <div className="text-xs font-bold text-slate-900">
-                  Parent Portal Login Navigation Link
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">School Logo</label>
+                  <div className="flex items-center gap-3">
+                    {logoUrl && <img src={logoUrl} alt="Logo" className="w-10 h-10 object-contain rounded border" />}
+                    <button
+                      type="button"
+                      onClick={() => setPickerTarget("logo")}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg hover:bg-slate-50"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
+                      Select Logo
+                    </button>
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  Display a convenient "Parent Portal" login shortcut in your website header.
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Browser Favicon</label>
+                  <div className="flex items-center gap-3">
+                    {faviconUrl && <img src={faviconUrl} alt="Favicon" className="w-8 h-8 object-contain rounded border" />}
+                    <button
+                      type="button"
+                      onClick={() => setPickerTarget("favicon")}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg hover:bg-slate-50"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
+                      Select Favicon
+                    </button>
+                  </div>
                 </div>
               </div>
-              <input
-                type="checkbox"
-                checked={parentPortalEnabled}
-                onChange={(e) => setParentPortalEnabled(e.target.checked)}
-                className="w-4 h-4 text-blue-600 rounded"
-              />
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-xs">
+              <h3 className="text-sm font-bold text-slate-900">Contact, Office Hours & Maps</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Email</label>
+                  <input
+                    type="email"
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Phone</label>
+                  <input
+                    type="text"
+                    value={contactPhone}
+                    onChange={(e) => setContactPhone(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Office Hours</label>
+                  <input
+                    type="text"
+                    value={officeHours}
+                    onChange={(e) => setOfficeHours(e.target.value)}
+                    placeholder="Mon – Sat, 8:00 AM – 2:30 PM"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">PIN / Postal Code</label>
+                  <input
+                    type="text"
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Street Address</label>
+                  <input
+                    type="text"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">City</label>
+                  <input
+                    type="text"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">State</label>
+                  <input
+                    type="text"
+                    value={state}
+                    onChange={(e) => setState(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Google Maps Embed URL
+                  </label>
+                  <input
+                    type="text"
+                    value={mapsUrl}
+                    onChange={(e) => setMapsUrl(e.target.value)}
+                    placeholder="https://www.google.com/maps/embed?pb=..."
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* 4. Campus Contact & Address */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-4">
-          <h3 className="text-base font-semibold text-slate-900">
-            Campus Contact & Physical Location
-          </h3>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Official Enquiry Email *
+          <div className="lg:col-span-5 space-y-6">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-xs">
+              <h3 className="text-sm font-bold text-slate-900">Portal & Module Toggles</h3>
+              <label className="flex items-center justify-between text-sm">
+                <span className="font-medium text-slate-700">Enable Online Admission Enquiries</span>
+                <input
+                  type="checkbox"
+                  checked={admissionEnabled}
+                  onChange={(e) => setAdmissionEnabled(e.target.checked)}
+                />
               </label>
-              <input
-                type="email"
-                required
-                value={contactEmail}
-                onChange={(e) => setContactEmail(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Contact Phone *
+              <label className="flex items-center justify-between text-sm">
+                <span className="font-medium text-slate-700">Show Parent Portal Login Link</span>
+                <input
+                  type="checkbox"
+                  checked={parentPortalEnabled}
+                  onChange={(e) => setParentPortalEnabled(e.target.checked)}
+                />
               </label>
-              <input
-                type="text"
-                required
-                value={contactPhone}
-                onChange={(e) => setContactPhone(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3 shadow-xs">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-amber-600" />
+                Maintenance Mode
+              </h3>
+              <label className="flex items-center justify-between text-sm">
+                <span className="font-medium text-slate-700">Put Public Website in Maintenance Mode</span>
+                <input
+                  type="checkbox"
+                  checked={maintenanceMode}
+                  onChange={(e) => setMaintenanceMode(e.target.checked)}
+                />
+              </label>
+              <textarea
+                rows={2}
+                value={maintenanceMessage}
+                onChange={(e) => setMaintenanceMessage(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
               />
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3 shadow-xs">
+              <h3 className="text-sm font-bold text-slate-900">Social Media Links</h3>
+              {(["facebook", "instagram", "youtube", "twitter", "linkedin"] as const).map((net) => (
+                <div key={net}>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-500 mb-1">
+                    {net}
+                  </label>
+                  <input
+                    type="url"
+                    value={socialLinks[net]}
+                    onChange={(e) => setSocialLinks((prev) => ({ ...prev, [net]: e.target.value }))}
+                    placeholder={`https://${net}.com/...`}
+                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+              ))}
             </div>
           </div>
+        </form>
+      )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Campus Street Address
-            </label>
-            <input
-              type="text"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-            />
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">City</label>
-              <input
-                type="text"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">State</label>
-              <input
-                type="text"
-                value={state}
-                onChange={(e) => setState(e.target.value)}
-                className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">PIN Code</label>
-              <input
-                type="text"
-                value={postalCode}
-                onChange={(e) => setPostalCode(e.target.value)}
-                className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* 5. Save Button Footer */}
-        <div className="flex items-center justify-end gap-3 pt-2">
-          <Link
-            to="/admin/website"
-            className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
-          >
-            Cancel
-          </Link>
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="px-5 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors disabled:opacity-60"
-          >
-            {isSaving ? "Saving Settings..." : "Save Settings"}
-          </button>
-        </div>
-      </form>
+      <MediaPickerModal
+        isOpen={Boolean(pickerTarget)}
+        onClose={() => setPickerTarget(null)}
+        defaultCategory="logo"
+        onSelect={(m) => {
+          if (pickerTarget === "logo") setLogoUrl(m.file_url);
+          if (pickerTarget === "favicon") setFaviconUrl(m.file_url);
+        }}
+      />
     </div>
   );
 }

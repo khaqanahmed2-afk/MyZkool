@@ -57,11 +57,50 @@ export interface DuesReminderRow {
   rawInvoice?: StudentInvoice;
 }
 
+export interface StudentGroupedDueRow {
+  id: string; // "stu_" + studentId
+  studentId: string;
+  studentName: string;
+  admissionNo: string;
+  classId?: string;
+  className: string;
+  sectionName: string;
+  classSection: string;
+  academicYearId: string;
+  academicYearName: string;
+  grossPendingPaise: number;
+  advanceCreditPaise: number;
+  netPayablePaise: number;
+  overduePaise: number;
+  upcomingPaise: number;
+  invoicesCount: number;
+  pendingInvoicesCount: number;
+  overdueInvoicesCount: number;
+  earliestDueDate: string;
+  earliestDueDateIso: string;
+  daysOverdue: number;
+  status: DueStatusType;
+  parentName: string;
+  parentPhone: string;
+  hasValidPhone: boolean;
+  reminderStatus: "not_sent" | "pending" | "scheduled" | "queued" | "sent" | "delivered" | "failed";
+  reminderCount: number;
+  lastReminderAt?: string | null;
+  followupNote?: string | null;
+  promiseDate?: string | null;
+  avatarBg: string;
+  avatarInitials: string;
+  invoices: DuesReminderRow[];
+}
+
 export interface DuesSummaryMetrics {
   totalOutstandingPaise: number;
+  grossOutstandingPaise?: number;
+  availableCreditOffsetPaise?: number;
   pendingInvoicesCount: number;
   overduePaise: number;
   overdueInvoicesCount: number;
+  overdueStudentsCount?: number;
   studentsWithDuesCount: number;
   totalStudentsCount: number;
   remindersPendingCount: number;

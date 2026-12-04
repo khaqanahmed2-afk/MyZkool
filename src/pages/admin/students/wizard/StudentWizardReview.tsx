@@ -497,6 +497,36 @@ export const StudentWizardReview: React.FC<ReviewProps> = ({
 
               <div className="flex items-start justify-between pt-1 border-t border-slate-100">
                 <div>
+                  <span className="text-slate-500 text-[11px]">Previous Year Balance:</span>
+                  <p className="font-bold text-slate-900">
+                    {(step8_fee?.previous_year_balance_rupees || 0) > 0
+                      ? `₹${Number(step8_fee?.previous_year_balance_rupees).toLocaleString("en-IN", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}${
+                          step8_fee?.previous_academic_year_label
+                            ? ` (${step8_fee.previous_academic_year_label})`
+                            : ""
+                        }`
+                      : "₹0.00 (None)"}
+                  </p>
+                  {step8_fee?.previous_year_balance_remarks && (step8_fee?.previous_year_balance_rupees || 0) > 0 && (
+                    <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[200px]">
+                      Note: {step8_fee.previous_year_balance_remarks}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onGoToStep(8)}
+                  className="text-[11px] font-semibold text-blue-700 hover:underline flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Edit3 className="w-3 h-3" /> Edit
+                </button>
+              </div>
+
+              <div className="flex items-start justify-between pt-1 border-t border-slate-100">
+                <div>
                   <span className="text-slate-500 text-[11px] flex items-center gap-1">
                     <Bus className="w-3 h-3 text-slate-500" /> School Transport:
                   </span>

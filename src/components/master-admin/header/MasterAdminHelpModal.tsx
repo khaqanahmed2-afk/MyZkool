@@ -50,14 +50,14 @@ export const MasterAdminHelpModal: React.FC<MasterAdminHelpModalProps> = ({
                 under DPDP Act governance.
               </li>
               <li>
-                <strong>Direct Support:</strong> Contact engineering via support@myzkool.com or +91 8400404002.
+                <strong>Direct Support:</strong> Contact engineering via support@myzkool.in or +91 8400404002.
               </li>
             </ul>
           </div>
 
           <div className="flex items-center justify-between pt-2">
             <a
-              href="mailto:support@myzkool.com"
+              href="mailto:support@myzkool.in"
               className="inline-flex items-center gap-1.5 text-blue-600 hover:underline font-semibold text-xs"
             >
               <Mail className="w-3.5 h-3.5" />

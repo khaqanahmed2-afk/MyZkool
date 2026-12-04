@@ -252,11 +252,11 @@ async function runOnboardingCompleteTests() {
   const { website: schoolWeb } = await getSchoolWebsite(school.id);
   assert(Boolean(schoolWeb), "Retrieves website for completion summary");
   assert(
-    formatSchoolWebsiteUrl(school.subdomain) === "https://heritage-valley.myzkool.com",
+    formatSchoolWebsiteUrl(school.subdomain) === "https://heritage-valley.myzkool.in",
     "Website URL properly formatted"
   );
   assert(
-    formatParentPortalUrl(school.subdomain) === "https://heritage-valley.myzkool.com/parent-login",
+    formatParentPortalUrl(school.subdomain) === "https://heritage-valley.myzkool.in/parent-login",
     "Parent portal URL properly formatted"
   );
 

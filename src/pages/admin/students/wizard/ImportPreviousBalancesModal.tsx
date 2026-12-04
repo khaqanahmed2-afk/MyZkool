@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import {
   generatePreviousBalancesTemplateCSV,
+  generatePreviousBalancesTemplateXLSX,
+  parsePreviousBalanceUploadFile,
   validatePreviousBalancesImport,
   applyPreviousBalancesImport,
   type PreviousBalanceImportReport,
@@ -22,6 +24,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   schoolId: string;
+  currentAcademicYearId?: string;
   currentStudent?: {
     id?: string;
     admission_no?: string;
@@ -41,6 +44,7 @@ export const ImportPreviousBalancesModal: React.FC<Props> = ({
   isOpen,
   onClose,
   schoolId,
+  currentAcademicYearId,
   currentStudent,
   onApplyForCurrentStudent,
   actorId,
@@ -56,17 +60,32 @@ export const ImportPreviousBalancesModal: React.FC<Props> = ({
 
   if (!isOpen) return null;
 
-  const handleDownloadTemplate = () => {
-    const { csv, filename } = generatePreviousBalancesTemplateCSV();
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  const handleDownloadTemplate = async () => {
+    try {
+      const { buffer, filename } = await generatePreviousBalancesTemplateXLSX();
+      const blob = new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", filename);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch {
+      const { csv, filename } = generatePreviousBalancesTemplateCSV();
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", filename);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -79,15 +98,16 @@ export const ImportPreviousBalancesModal: React.FC<Props> = ({
     setIsParsing(true);
 
     try {
-      const text = await selected.text();
+      const { rows } = await parsePreviousBalanceUploadFile(selected);
       const res = await validatePreviousBalancesImport({
         schoolId,
-        csvContent: text,
+        parsedRows: rows,
+        currentAcademicYearId,
         currentStudent,
       });
       setReport(res);
     } catch (err: any) {
-      setParseError(err?.message || "Failed to parse CSV file. Please verify format.");
+      setParseError(err?.message || "Failed to parse file. Please verify Excel/CSV format.");
     } finally {
       setIsParsing(false);
     }
@@ -100,12 +120,12 @@ export const ImportPreviousBalancesModal: React.FC<Props> = ({
   }) || (report?.rows.length === 1 && report.rows[0].status !== "invalid" ? report.rows[0] : null);
 
   const handleApplyCurrent = (row: PreviousBalanceImportRow) => {
-    if (!row.academic_year_id) {
-      alert("Academic year could not be matched for this record.");
+    if (!row.academic_year_label) {
+      alert("Previous academic year is required for this record.");
       return;
     }
     onApplyForCurrentStudent({
-      academic_year_id: row.academic_year_id,
+      academic_year_id: row.academic_year_id || "",
       academic_year_label: row.academic_year_label,
       amount_rupees: row.amount_rupees,
       remarks: row.remarks,
@@ -127,11 +147,14 @@ export const ImportPreviousBalancesModal: React.FC<Props> = ({
       });
 
       if (res.success || res.appliedCount > 0) {
-        setApplySuccessMessage(`Successfully processed ${res.appliedCount} student previous balance record(s)!`);
-        // If current student was part of it, apply to current form as well
-        if (matchedCurrentStudentRow && matchedCurrentStudentRow.academic_year_id) {
+        setApplySuccessMessage(
+          `Successfully imported ${res.appliedCount} student previous balance record(s)${
+            res.skippedCount > 0 ? ` (${res.skippedCount} skipped)` : ""
+          }!`
+        );
+        if (matchedCurrentStudentRow && matchedCurrentStudentRow.academic_year_label) {
           onApplyForCurrentStudent({
-            academic_year_id: matchedCurrentStudentRow.academic_year_id,
+            academic_year_id: matchedCurrentStudentRow.academic_year_id || "",
             academic_year_label: matchedCurrentStudentRow.academic_year_label,
             amount_rupees: matchedCurrentStudentRow.amount_rupees,
             remarks: matchedCurrentStudentRow.remarks,
@@ -195,7 +218,7 @@ export const ImportPreviousBalancesModal: React.FC<Props> = ({
               onClick={handleDownloadTemplate}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-blue-200 text-[#2158E0] font-semibold hover:bg-blue-50 transition-colors shadow-2xs"
             >
-              <Download className="w-3.5 h-3.5" /> Download Sample CSV
+              <Download className="w-3.5 h-3.5" /> Download Excel Template
             </button>
           </div>
 
@@ -308,6 +331,10 @@ export const ImportPreviousBalancesModal: React.FC<Props> = ({
                             {row.status === "valid" ? (
                               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                                 <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Valid
+                              </span>
+                            ) : row.status === "duplicate" ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                                <AlertTriangle className="w-3 h-3 text-amber-600" /> Duplicate
                               </span>
                             ) : row.status === "warning" ? (
                               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">

@@ -82,6 +82,7 @@ const ChequeRegisterPage = lazy(() => import("../pages/admin/fees/ChequeRegister
 const RefundsPage = lazy(() => import("../pages/admin/fees/RefundsPage"));
 const DayClosePage = lazy(() => import("../pages/admin/fees/DayClosePage"));
 const FeeReportsPage = lazy(() => import("../pages/admin/fees/FeeReportsPage"));
+const PreviousYearBalancePage = lazy(() => import("../pages/admin/fees/PreviousYearBalancePage"));
 
 // Transport Management
 const TransportDashboard = lazy(() => import("../pages/admin/transport/TransportDashboard"));
@@ -95,6 +96,29 @@ const BulkAssignPage = lazy(() =>
 const YearRenewalPage = lazy(() =>
   import("../pages/admin/transport/YearRenewalPage").then((m) => ({ default: m.YearRenewalPage }))
 );
+// Academics Management (Phase 1+)
+const AcademicOverviewPage = lazy(() => import("../pages/admin/academics/AcademicOverviewPage"));
+const AcademicSessionsPage = lazy(() => import("../pages/admin/academics/AcademicSessionsPage"));
+const ClassesSectionsPage = lazy(() => import("../pages/admin/academics/ClassesSectionsPage"));
+const SubjectsPage = lazy(() => import("../pages/admin/academics/SubjectsPage"));
+const TimetablePage = lazy(() => import("../pages/admin/academics/TimetablePage"));
+const SyllabusPage = lazy(() => import("../pages/admin/academics/SyllabusPage"));
+const LessonPlansPage = lazy(() => import("../pages/admin/academics/LessonPlansPage"));
+const HomeworkPage = lazy(() => import("../pages/admin/academics/HomeworkPage"));
+const AcademicsPromotionPage = lazy(() => import("../pages/admin/academics/AcademicsPromotionPage"));
+const AcademicReportsPage = lazy(() => import("../pages/admin/academics/AcademicReportsPage"));
+
+// Examination Module (Phase 4+)
+const ExamOverviewPage = lazy(() => import("../pages/admin/examinations/ExamOverviewPage"));
+const ExamSetupPage = lazy(() => import("../pages/admin/examinations/ExamSetupPage"));
+const ExamSchedulePage = lazy(() => import("../pages/admin/examinations/ExamSchedulePage"));
+const AdmitCardsPage = lazy(() => import("../pages/admin/examinations/AdmitCardsPage"));
+const MarksEntryPage = lazy(() => import("../pages/admin/examinations/MarksEntryPage"));
+const GradingSystemPage = lazy(() => import("../pages/admin/examinations/GradingSystemPage"));
+const ResultsPage = lazy(() => import("../pages/admin/examinations/ResultsPage"));
+const ReportCardsPage = lazy(() => import("../pages/admin/examinations/ReportCardsPage"));
+const ExamReportsPage = lazy(() => import("../pages/admin/examinations/ExamReportsPage"));
+
 // Attendance Management
 const AttendanceDashboard = lazy(() => import("../pages/admin/attendance/AttendanceDashboard"));
 const TakeAttendance = lazy(() => import("../pages/admin/attendance/TakeAttendance"));
@@ -107,6 +131,9 @@ const AttendanceSettingsPage = lazy(() => import("../pages/admin/attendance/Atte
 const WebsiteOverviewPage = lazy(() => import("../pages/admin/website/WebsiteOverviewPage"));
 const WebsiteEditorPage = lazy(() => import("../pages/admin/website/WebsiteEditorPage"));
 const PagesManagementPage = lazy(() => import("../pages/admin/website/PagesManagementPage"));
+const NavigationManagerPage = lazy(() => import("../pages/admin/website/NavigationManagerPage"));
+const CbseDisclosurePage = lazy(() => import("../pages/admin/website/CbseDisclosurePage"));
+const ContentHubPage = lazy(() => import("../pages/admin/website/ContentHubPage"));
 const ThemesDesignPage = lazy(() => import("../pages/admin/website/ThemesDesignPage"));
 const MediaLibraryPage = lazy(() => import("../pages/admin/website/MediaLibraryPage"));
 const NewsNoticesPage = lazy(() => import("../pages/admin/website/NewsNoticesPage"));
@@ -116,6 +143,8 @@ const SeoSettingsPage = lazy(() => import("../pages/admin/website/SeoSettingsPag
 const DomainUrlPage = lazy(() => import("../pages/admin/website/DomainUrlPage"));
 const WebsiteSettingsPage = lazy(() => import("../pages/admin/website/WebsiteSettingsPage"));
 
+import { getSubdomainFromHost } from "../utils/subdomain";
+const PublicSchoolWebsite = lazy(() => import("../pages/public/PublicSchoolWebsite"));
 const NotFoundPage = lazy(() => import("../pages/NotFoundPage"));
 
 // Master Admin Control Plane
@@ -220,7 +249,10 @@ export default function AppRoutes() {
           <Route
             path="/admin"
             element={
-              <ProtectedRoute allowedRoles={["school_admin", "super_admin"]} requireCompletedOnboarding={true}>
+              <ProtectedRoute
+                allowedRoles={["school_admin", "super_admin", "owner", "admin", "teacher", "exam_controller"]}
+                requireCompletedOnboarding={true}
+              >
                 <AdminShell />
               </ProtectedRoute>
             }
@@ -250,12 +282,17 @@ export default function AppRoutes() {
             <Route path="fees/structures" element={<FeeStructuresPage />} />
             <Route path="fees/setup/structures" element={<FeeStructuresPage />} />
             <Route path="fees/setup/concessions" element={<ConcessionRulesPage />} />
+            <Route path="fees/concessions" element={<ConcessionRulesPage />} />
             <Route path="fees/setup/late-fees" element={<LateFeeRulesPage />} />
+            <Route path="fees/setup/previous-balance" element={<PreviousYearBalancePage />} />
+            <Route path="fees/previous-balance" element={<PreviousYearBalancePage />} />
             <Route path="fees/setup/settings" element={<FeeSettingsPage />} />
+            <Route path="fees/settings" element={<FeeSettingsPage />} />
             <Route path="fees/receipt-preview" element={<ReceiptPreviewPage />} />
             <Route path="fees/invoice-settings" element={<FeeSettingsPage />} />
             <Route path="fees/dues" element={<InvoicesPage />} />
             <Route path="fees/invoices" element={<InvoicesPage />} />
+            <Route path="fees/student-fees" element={<InvoicesPage />} />
             <Route path="fees/invoices/:id" element={<InvoiceDetailPage />} />
             <Route path="fees/assign" element={<InvoicesPage />} />
             <Route path="fees/collections" element={<FeeCollectionsPage />} />
@@ -269,6 +306,7 @@ export default function AppRoutes() {
             <Route path="fees/refunds" element={<RefundsPage />} />
             <Route path="fees/day-close" element={<DayClosePage />} />
             <Route path="fees/reports" element={<FeeReportsPage />} />
+            <Route path="fees/reports/previous-year-balance" element={<FeeReportsPage />} />
             <Route path="approvals" element={<ApprovalsPage />} />
             <Route path="transport" element={<TransportDashboard />} />
             <Route path="transport/dashboard" element={<TransportDashboard />} />
@@ -283,6 +321,9 @@ export default function AppRoutes() {
             <Route path="website/overview" element={<WebsiteOverviewPage />} />
             <Route path="website/editor" element={<WebsiteEditorPage />} />
             <Route path="website/pages" element={<PagesManagementPage />} />
+            <Route path="website/navigation" element={<NavigationManagerPage />} />
+            <Route path="website/cbse-disclosure" element={<CbseDisclosurePage />} />
+            <Route path="website/content" element={<ContentHubPage />} />
             <Route path="website/themes" element={<ThemesDesignPage />} />
             <Route path="website/media" element={<MediaLibraryPage />} />
             <Route path="website/news" element={<NewsNoticesPage />} />
@@ -291,10 +332,32 @@ export default function AppRoutes() {
             <Route path="website/seo" element={<SeoSettingsPage />} />
             <Route path="website/domain" element={<DomainUrlPage />} />
             <Route path="website/settings" element={<WebsiteSettingsPage />} />
-            <Route path="academics" element={<ModulePlaceholder />} />
+            {/* Academics Module */}
+            <Route path="academics" element={<AcademicOverviewPage />} />
+            <Route path="academics/classes" element={<ClassesSectionsPage />} />
+            <Route path="academics/subjects" element={<SubjectsPage />} />
+            <Route path="academics/sessions" element={<AcademicSessionsPage />} />
+            <Route path="academics/timetable" element={<TimetablePage />} />
+            <Route path="academics/syllabus" element={<SyllabusPage />} />
+            <Route path="academics/lesson-plans" element={<LessonPlansPage />} />
+            <Route path="academics/homework" element={<HomeworkPage />} />
+            <Route path="academics/promotion" element={<AcademicsPromotionPage />} />
+            <Route path="academics/reports" element={<AcademicReportsPage />} />
+
+            {/* Examination Module (Independent from Academics) */}
+            <Route path="examinations" element={<ExamOverviewPage />} />
+            <Route path="examinations/setup" element={<ExamSetupPage />} />
+            <Route path="examinations/schedule" element={<ExamSchedulePage />} />
+            <Route path="examinations/admit-cards" element={<AdmitCardsPage />} />
+            <Route path="examinations/marks-entry" element={<MarksEntryPage />} />
+            <Route path="examinations/grading" element={<GradingSystemPage />} />
+            <Route path="examinations/results" element={<ResultsPage />} />
+            <Route path="examinations/report-cards" element={<ReportCardsPage />} />
+            <Route path="examinations/reports" element={<ExamReportsPage />} />
+
             <Route path="staff" element={<ModulePlaceholder />} />
-            <Route path="timetable" element={<ModulePlaceholder />} />
-            <Route path="exams" element={<ModulePlaceholder />} />
+            <Route path="timetable" element={<Navigate to="/admin/academics/timetable" replace />} />
+            <Route path="exams" element={<Navigate to="/admin/examinations" replace />} />
             <Route path="communication" element={<ModulePlaceholder />} />
             <Route path="library" element={<ModulePlaceholder />} />
             <Route path="inventory" element={<ModulePlaceholder />} />
@@ -346,8 +409,25 @@ export default function AppRoutes() {
             <Route path="policies" element={<MasterAdminSettings />} />
           </Route>
 
-          {/* 404 Catch-All */}
-          <Route path="*" element={<NotFoundPage />} />
+          {/* 404 Catch-All (or public page slug on school subdomain / custom domain) */}
+          <Route
+            path="*"
+            element={
+              typeof window !== "undefined" &&
+              (Boolean(getSubdomainFromHost(window.location.hostname)) ||
+                Boolean(
+                  window.location.hostname &&
+                    !window.location.hostname.includes("localhost") &&
+                    !window.location.hostname.includes("127.0.0.1") &&
+                    !window.location.hostname.endsWith(".vercel.app") &&
+                    !window.location.hostname.includes("myzkool")
+                )) ? (
+                <PublicSchoolWebsite />
+              ) : (
+                <NotFoundPage />
+              )
+            }
+          />
         </Routes>
       </Suspense>
     </AuthProvider>

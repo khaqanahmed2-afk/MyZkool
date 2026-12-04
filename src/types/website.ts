@@ -530,4 +530,100 @@ export const WEBSITE_THEMES: WebsiteThemeTemplate[] = [
     footerStyle: "standard",
     previewAccent: "from-teal-800 to-slate-900",
   },
+  {
+    id: "sunrise-scholar",
+    name: "Sunrise Scholar",
+    description: "Warm amber & charcoal institutional palette built for vibrant K-12 campuses and parent engagement.",
+    badge: "Warm Campus",
+    primaryColor: "#B45309",
+    secondaryColor: "#1E1B18",
+    accentColor: "#2563EB",
+    fontFamily: "Plus Jakarta Sans, sans-serif",
+    headerStyle: "centered",
+    footerStyle: "rich",
+    previewAccent: "from-amber-600 to-orange-900",
+  },
 ];
+
+export type WebsitePageStatus = "draft" | "published";
+
+export interface WebsiteVersionRecord {
+  id: string;
+  school_id: string;
+  website_id: string;
+  version_number: number;
+  action: "publish" | "rollback" | "unpublish" | string;
+  snapshot: Record<string, unknown>;
+  note?: string | null;
+  created_by?: string | null;
+  created_at: string;
+}
+
+export interface WebsitePageRedirect {
+  id: string;
+  school_id: string;
+  website_id: string;
+  from_slug: string;
+  to_slug: string;
+  created_at: string;
+}
+
+export interface AdmissionEnquiryActivity {
+  id: string;
+  school_id: string;
+  enquiry_id: string;
+  actor_id?: string | null;
+  activity_type: string;
+  previous_status?: string | null;
+  new_status?: string | null;
+  note?: string | null;
+  created_at: string;
+}
+
+export interface WebsiteStorageQuota {
+  planSlug: string;
+  planName: string;
+  limitBytes: number;
+  usedBytes: number;
+  remainingBytes: number;
+  percentUsed: number;
+  isExceeded: boolean;
+}
+
+export interface WebsiteOverviewMetrics {
+  status: "published" | "draft" | "maintenance";
+  publishedPagesCount: number;
+  draftPagesCount: number;
+  totalPagesCount: number;
+  totalVisitors: number;
+  totalPageViews: number;
+  totalEnquiries: number;
+  newEnquiriesCount: number;
+  publishedNoticesCount: number;
+  mediaCount: number;
+  storageQuota: WebsiteStorageQuota;
+  lastPublishedAt: string | null;
+  hasUnpublishedChanges: boolean;
+  customDomain: string | null;
+  customDomainStatus: string;
+}
+
+export interface WebsiteDnsRecordInstruction {
+  type: "CNAME" | "TXT" | "A";
+  host: string;
+  value: string;
+  purpose: string;
+}
+
+export interface WebsiteDomainVerificationResult {
+  domain: string;
+  status: "unconfigured" | "pending_verification" | "verified" | "failed";
+  cnameVerified: boolean;
+  txtVerified: boolean;
+  sslStatus: "pending" | "active" | "requires_dns" | "not_configured";
+  vercelConfigured: boolean;
+  vercelDomainState?: string | null;
+  message: string;
+  instructions: WebsiteDnsRecordInstruction[];
+  checkedAt: string;
+}

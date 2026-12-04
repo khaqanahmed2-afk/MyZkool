@@ -61,11 +61,11 @@ export function AcademicYearDropdown({ activeYearLabel }: AcademicYearDropdownPr
             </div>
             <div className="pt-1 border-t border-slate-100">
               <Link
-                to="/admin/settings"
+                to="/admin/academics/sessions"
                 onClick={() => setIsOpen(false)}
                 className="w-full block px-3 py-1.5 text-[11px] font-medium text-slate-500 hover:text-[#141A2E] hover:bg-slate-50 rounded"
               >
-                Manage Academic Years →
+                Manage Academic Sessions →
               </Link>
             </div>
           </div>

@@ -594,6 +594,50 @@ export async function uploadSchoolLogoAsset(
   const oldPath = extractTenantAssetPathFromPublicUrl(previousLogoUrl, schoolId);
   if (oldPath && oldPath !== data.path) {
     await supabase.storage.from("school-assets").remove([oldPath]).catch(() => {});
+    try {
+      await supabase
+        .from("website_media")
+        .delete()
+        .eq("school_id", schoolId)
+        .eq("object_key", oldPath);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  // Register logo in Media Library so it appears immediately without duplicates
+  try {
+    const { data: siteRow } = await supabase
+      .from("school_websites")
+      .select("id")
+      .eq("school_id", schoolId)
+      .maybeSingle();
+    let uploadedBy: string | null = null;
+    try {
+      const { data: userData } = await supabase.auth.getUser();
+      uploadedBy = userData?.user?.id || null;
+    } catch {
+      // Non-fatal
+    }
+    await supabase.from("website_media").upsert(
+      {
+        school_id: schoolId,
+        website_id: (siteRow as any)?.id || null,
+        file_name: file.name,
+        file_url: newUrl,
+        file_size: file.size,
+        mime_type: file.type,
+        category: "logo",
+        folder: "logo",
+        object_key: data.path,
+        bucket: "school-assets",
+        storage_provider: "supabase_storage",
+        uploaded_by: uploadedBy,
+      },
+      { onConflict: "school_id,file_url", ignoreDuplicates: true }
+    );
+  } catch {
+    // Non-fatal
   }
 
   // Persist immediately to central school logo

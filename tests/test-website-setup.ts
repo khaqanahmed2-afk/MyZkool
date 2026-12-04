@@ -114,12 +114,12 @@ async function runTests() {
   // -----------------------------------------------------------------
   console.log("1. URL Helpers & Field Validation Utilities:");
   assert(
-    formatSchoolWebsiteUrl("greenwood-academy") === "https://greenwood-academy.myzkool.com",
+    formatSchoolWebsiteUrl("greenwood-academy") === "https://greenwood-academy.myzkool.in",
     "Formats school website public domain properly"
   );
   assert(
     formatParentPortalUrl("greenwood-academy") ===
-      "https://greenwood-academy.myzkool.com/parent-login",
+      "https://greenwood-academy.myzkool.in/parent-login",
     "Formats tenant-scoped parent portal login URL"
   );
   assert(isValidHexColor("#2158E0"), "Validates 6-digit hex color #2158E0");
@@ -612,7 +612,7 @@ async function runTests() {
   console.log("\n11. Public Subdomain Resolution & Admission Enquiries:");
 
   assert(
-    getSubdomainFromHost("greenwood.myzkool.com") === "greenwood",
+    getSubdomainFromHost("greenwood.myzkool.in") === "greenwood",
     "Resolves school tenant subdomain from FQDN hostname"
   );
   assert(
@@ -620,7 +620,7 @@ async function runTests() {
     "Ignores localhost hostname for subdomain extraction"
   );
   assert(
-    getSubdomainFromHost("www.myzkool.com") === null,
+    getSubdomainFromHost("www.myzkool.in") === null,
     "Ignores www prefix for tenant subdomain extraction"
   );
   assert(

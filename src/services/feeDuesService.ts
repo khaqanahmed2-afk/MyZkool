@@ -374,7 +374,10 @@ async function generateDuesForStudent(
         };
 
         if (isSupabaseConfigured) {
-          await supabase.from("student_dues").insert(due);
+          const { error: dueErr } = await supabase.from("student_dues").insert(due);
+          if (dueErr) {
+            throw new Error(`Failed to insert due: ${dueErr.message}`);
+          }
         } else {
           const all = lsGet<StudentDue>(DUES_KEY(schoolId));
           lsSet(DUES_KEY(schoolId), [...all, due]);
@@ -425,27 +428,59 @@ export async function previewDuesGeneration(
   // Fetch students for the given classes
   const classIdSet = classIds?.length ? new Set(classIds) : null;
   let students: Array<{ id: string; first_name: string; last_name: string; admission_no: string; is_rte: boolean; class_id?: string | null; section_id?: string | null }> = [];
+  let existingDues: StudentDue[] = [];
+
   if (isSupabaseConfigured) {
-    let q = supabase.from("students").select(`
-      id, first_name, last_name, admission_no, is_rte,
-      student_enrollments!inner(class_id, section_id, academic_year_id, status)
-    `).eq("school_id", schoolId).is("deleted_at", null);
-    const { data } = await q;
-    students = (data || []).map((s: any) => ({
-      ...s,
-      class_id: s.student_enrollments?.[0]?.class_id || s.class_id,
-      section_id: s.student_enrollments?.[0]?.section_id || s.section_id,
-    })).filter((s: any) => {
-      if (classIdSet) return classIdSet.has(s.class_id);
-      return true;
-    });
+    const [{ data: rawStudents, error: stErr }, { data: rawEnrollments }, { data: dbDues, error: duesErr }] = await Promise.all([
+      supabase
+        .from("students")
+        .select("id, first_name, last_name, admission_no, is_rte, admission_class_id, status")
+        .eq("school_id", schoolId)
+        .is("deleted_at", null),
+      supabase
+        .from("student_enrollments")
+        .select("student_id, class_id, section_id, status, created_at")
+        .eq("school_id", schoolId)
+        .eq("academic_year_id", yearId)
+        .in("status", ["active", "enrolled"])
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("student_dues")
+        .select("*")
+        .eq("school_id", schoolId)
+        .eq("academic_year_id", yearId)
+        .neq("status", "cancelled"),
+    ]);
+    if (stErr) return { preview: { student_count: 0, due_line_count: 0, total_demand_paise: 0, already_generated_count: 0, exceptions: [] }, error: stErr.message };
+    if (duesErr) return { preview: { student_count: 0, due_line_count: 0, total_demand_paise: 0, already_generated_count: 0, exceptions: [] }, error: duesErr.message };
+
+    const enrByStudent = new Map<string, { class_id?: string | null; section_id?: string | null }>();
+    for (const e of rawEnrollments || []) {
+      if (!enrByStudent.has((e as any).student_id)) {
+        enrByStudent.set((e as any).student_id, e as any);
+      }
+    }
+
+    students = (rawStudents || [])
+      .filter((s: any) => !s.status || s.status === "active" || s.status === "enrolled")
+      .map((s: any) => {
+        const enr = enrByStudent.get(s.id);
+        return {
+          ...s,
+          class_id: enr?.class_id || s.admission_class_id || null,
+          section_id: enr?.section_id || null,
+        };
+      })
+      .filter((s: any) => (classIdSet ? classIdSet.has(s.class_id) : true));
+
+    existingDues = (dbDues || []) as StudentDue[];
   } else {
     const cached = lsGet<any>(`myzkool_students_${schoolId}`);
     students = cached.filter((s: any) => !s.deleted_at && (classIdSet ? classIdSet.has(s.class_id) : true));
+    existingDues = lsGet<StudentDue>(DUES_KEY(schoolId));
   }
 
   const structures = await getStructuresForSchool(schoolId);
-  const existingDues = lsGet<StudentDue>(DUES_KEY(schoolId));
 
   const exceptions: DuesGenerationException[] = [];
   let dueLineCount = 0;
@@ -493,22 +528,73 @@ export async function generateDues(
 ): Promise<{ result: DuesGenerationResult; error?: string }> {
   const classIdSet = classIds?.length ? new Set(classIds) : null;
   let students: Array<{ id: string; first_name: string; last_name: string; admission_no: string; is_rte: boolean; class_id?: string | null; section_id?: string | null }> = [];
+  let allSchoolYearDues: StudentDue[] = [];
+  let existingAssignments: StudentFeeAssignment[] = [];
+
   if (isSupabaseConfigured) {
-    const { data } = await supabase.from("students").select(`
-      id, first_name, last_name, admission_no, is_rte,
-      student_enrollments!inner(class_id, section_id, academic_year_id, status)
-    `).eq("school_id", schoolId).is("deleted_at", null);
-    students = (data || []).map((s: any) => ({
-      ...s,
-      class_id: s.student_enrollments?.[0]?.class_id || s.class_id,
-      section_id: s.student_enrollments?.[0]?.section_id || s.section_id,
-    })).filter((s: any) => {
-      if (classIdSet) return classIdSet.has(s.class_id);
-      return true;
-    });
+    const [
+      { data: rawStudents, error: stErr },
+      { data: rawEnrollments },
+      { data: dbDues, error: duesErr },
+      { data: dbAssigns },
+    ] = await Promise.all([
+      supabase
+        .from("students")
+        .select("id, first_name, last_name, admission_no, is_rte, admission_class_id, status")
+        .eq("school_id", schoolId)
+        .is("deleted_at", null),
+      supabase
+        .from("student_enrollments")
+        .select("student_id, class_id, section_id, status, created_at")
+        .eq("school_id", schoolId)
+        .eq("academic_year_id", yearId)
+        .in("status", ["active", "enrolled"])
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("student_dues")
+        .select("*")
+        .eq("school_id", schoolId)
+        .eq("academic_year_id", yearId)
+        .neq("status", "cancelled"),
+      supabase
+        .from("student_fee_assignments")
+        .select("*")
+        .eq("school_id", schoolId)
+        .eq("academic_year_id", yearId)
+        .eq("status", "active"),
+    ]);
+
+    if (stErr) return { result: { created_count: 0, skipped_count: 0, exceptions: [] }, error: stErr.message };
+    if (duesErr) return { result: { created_count: 0, skipped_count: 0, exceptions: [] }, error: duesErr.message };
+
+    const enrByStudent = new Map<string, { class_id?: string | null; section_id?: string | null }>();
+    for (const e of rawEnrollments || []) {
+      if (!enrByStudent.has((e as any).student_id)) {
+        enrByStudent.set((e as any).student_id, e as any);
+      }
+    }
+
+    students = (rawStudents || [])
+      .filter((s: any) => !s.status || s.status === "active" || s.status === "enrolled")
+      .map((s: any) => {
+        const enr = enrByStudent.get(s.id);
+        return {
+          ...s,
+          class_id: enr?.class_id || s.admission_class_id || null,
+          section_id: enr?.section_id || null,
+        };
+      })
+      .filter((s: any) => (classIdSet ? classIdSet.has(s.class_id) : true));
+
+    allSchoolYearDues = (dbDues || []) as StudentDue[];
+    existingAssignments = (dbAssigns || []) as StudentFeeAssignment[];
   } else {
     const cached = lsGet<any>(`myzkool_students_${schoolId}`);
     students = cached.filter((s: any) => !s.deleted_at && (classIdSet ? classIdSet.has(s.class_id) : true));
+    allSchoolYearDues = lsGet<StudentDue>(DUES_KEY(schoolId)).filter(d => d.academic_year_id === yearId);
+    existingAssignments = lsGet<StudentFeeAssignment>(ASSIGNMENTS_KEY(schoolId)).filter(
+      a => a.academic_year_id === yearId && a.status === "active"
+    );
   }
 
   const [structures, { terms: allTerms }, { heads: feeHeads }] = await Promise.all([
@@ -533,18 +619,39 @@ export async function generateDues(
       continue;
     }
 
-    const existingDues = lsGet<StudentDue>(DUES_KEY(schoolId)).filter(d => d.student_id === student.id && d.academic_year_id === yearId);
-    const assignments: StudentFeeAssignment[] = [{
-      id: uuid(),
-      school_id: schoolId,
-      student_id: student.id,
-      academic_year_id: yearId,
-      structure_id: matchedStructure.id,
-      structure_version: matchedStructure.version,
-      assigned_at: now(),
-      assigned_by: actorId ?? null,
-      status: "active",
-    }];
+    const existingDues = allSchoolYearDues.filter(d => d.student_id === student.id && d.academic_year_id === yearId);
+    let assignment = existingAssignments.find(
+      a => a.student_id === student.id && a.academic_year_id === yearId && a.status === "active"
+    );
+
+    if (!assignment) {
+      assignment = {
+        id: uuid(),
+        school_id: schoolId,
+        student_id: student.id,
+        academic_year_id: yearId,
+        structure_id: matchedStructure.id,
+        structure_version: matchedStructure.version,
+        assigned_at: now(),
+        assigned_by: actorId ?? null,
+        status: "active",
+      };
+      if (isSupabaseConfigured) {
+        const { error: aErr } = await supabase.from("student_fee_assignments").insert(assignment);
+        if (aErr) {
+          exceptions.push({
+            student_id: student.id,
+            student_name: `${student.first_name} ${student.last_name}`,
+            admission_no: student.admission_no,
+            reason: `Failed to create fee assignment: ${aErr.message}`,
+          });
+          continue;
+        }
+      }
+      existingAssignments.push(assignment);
+    }
+
+    const assignments: StudentFeeAssignment[] = [assignment];
 
     const { created, skipped } = await generateDuesForStudent(
       schoolId, student.id, yearId, student.is_rte,

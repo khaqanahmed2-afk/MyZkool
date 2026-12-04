@@ -200,7 +200,7 @@ async function runStudentFeeManagementReconciliationTests() {
     net_paise: 1000000,
     paid_paise: 0,
     balance_paise: 1000000,
-    due_date: "2026-11-15", // Future date (upcoming)
+    due_date: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0], // Future date (upcoming)
     status: "pending",
     invoice_no: "INV-2026-0002",
     created_at: "2026-04-01T00:00:00Z",

@@ -6,11 +6,13 @@ import type {
   ConcessionRule,
   ConcessionSummaryMetrics,
   ConcessionFilters,
+  DirectFeeWaiverSummary,
   StudentDue,
   FeeHead,
   FeeLedgerEntry,
 } from "../types/fees";
 import { computeConcession, getFeeSettings } from "./feeSetupService";
+import { getTodayIST } from "./feeCalculationService";
 
 const STUDENT_CONCESSIONS_KEY = (s: string) => `myzkool_student_concessions_${s}`;
 const CONCESSION_RULES_KEY = (s: string) => `myzkool_concession_rules_${s}`;
@@ -27,11 +29,6 @@ function uuid(): string {
 
 function now(): string {
   return new Date().toISOString();
-}
-
-function getTodayIST(): string {
-  const d = new Date();
-  return d.toISOString().split("T")[0];
 }
 
 function lsGet<T>(key: string): T[] {
@@ -87,18 +84,23 @@ export async function getConcessionsOverview(
   filters?: ConcessionFilters
 ): Promise<{
   concessions: StudentConcession[];
+  directWaivers?: DirectFeeWaiverSummary[];
   metrics: ConcessionSummaryMetrics;
   error?: string;
 }> {
   if (!schoolId) {
     return {
       concessions: [],
+      directWaivers: [],
       metrics: {
         activeCount: 0,
         discountThisMonthPaise: 0,
         pendingCount: 0,
         scheduledCount: 0,
         totalCount: 0,
+        totalWaiversPaise: 0,
+        waivedStudentsCount: 0,
+        waivedDuesCount: 0,
       },
     };
   }
@@ -109,74 +111,88 @@ export async function getConcessionsOverview(
   let enrollments: any[] = [];
   let classes: any[] = [];
   let sections: any[] = [];
-  let feeHeads: FeeHead[] = [];
   let rules: ConcessionRule[] = [];
   let studentDues: StudentDue[] = [];
 
   if (isSupabaseConfigured) {
-    try {
-      const [
-        concessionsRes,
-        studentsRes,
-        enrollmentsRes,
-        classesRes,
-        sectionsRes,
-        headsRes,
-        rulesRes,
-        duesRes,
-      ] = await Promise.all([
-        supabase.from("student_concessions").select("*").eq("school_id", schoolId),
-        supabase.from("students").select("id, admission_no, first_name, last_name, admission_class_id, status").eq("school_id", schoolId),
-        supabase.from("student_enrollments").select("student_id, class_id, section_id, academic_year_id, status").eq("school_id", schoolId),
-        supabase.from("classes").select("id, name").eq("school_id", schoolId),
-        supabase.from("sections").select("id, name, class_id").eq("school_id", schoolId),
-        supabase.from("fee_heads").select("id, name, code, kind").eq("school_id", schoolId),
-        supabase.from("concession_rules").select("*").eq("school_id", schoolId),
-        supabase.from("student_dues").select("id, student_id, gross_paise, concession_paise, due_date, status, academic_year_id").eq("school_id", schoolId),
-      ]);
+    const [
+      concessionsRes,
+      studentsRes,
+      enrollmentsRes,
+      classesRes,
+      sectionsRes,
+      rulesRes,
+      duesRes,
+    ] = await Promise.all([
+      supabase.from("student_concessions").select("*").eq("school_id", schoolId),
+      supabase
+        .from("students")
+        .select("id, admission_no, first_name, last_name, admission_class_id, is_rte, status, deleted_at")
+        .eq("school_id", schoolId)
+        .is("deleted_at", null),
+      supabase
+        .from("student_enrollments")
+        .select("student_id, class_id, section_id, academic_year_id, status, created_at")
+        .eq("school_id", schoolId)
+        .in("status", ["active", "enrolled"])
+        .order("created_at", { ascending: false }),
+      supabase.from("classes").select("id, name, sort_order").eq("school_id", schoolId),
+      supabase.from("sections").select("id, name, class_id").eq("school_id", schoolId),
+      supabase.from("concession_rules").select("*").eq("school_id", schoolId),
+      supabase
+        .from("student_dues")
+        .select("id, student_id, fee_head_id, gross_paise, concession_paise, net_paise, due_date, status, academic_year_id, description")
+        .eq("school_id", schoolId)
+        .neq("status", "cancelled"),
+    ]);
 
-      rawConcessions = (concessionsRes.data || []) as StudentConcession[];
-      students = studentsRes.data || [];
-      enrollments = enrollmentsRes.data || [];
-      classes = classesRes.data || [];
-      sections = sectionsRes.data || [];
-      feeHeads = (headsRes.data || []) as FeeHead[];
-      rules = (rulesRes.data || []) as ConcessionRule[];
-      studentDues = (duesRes.data || []) as StudentDue[];
-    } catch (err: any) {
-      console.warn("Supabase fetch notice, falling back to local storage:", err?.message);
+    if (concessionsRes.error) {
+      throw new Error(concessionsRes.error.message || "Failed to load student concessions.");
     }
-  }
+    if (duesRes.error) {
+      throw new Error(duesRes.error.message || "Failed to load fee waiver records.");
+    }
 
-  // Fallback to local storage if empty or offline
-  if (rawConcessions.length === 0) {
+    rawConcessions = (concessionsRes.data || []) as StudentConcession[];
+    students = studentsRes.data || [];
+    enrollments = enrollmentsRes.data || [];
+    classes = classesRes.data || [];
+    sections = sectionsRes.data || [];
+    rules = (rulesRes.data || []) as ConcessionRule[];
+    studentDues = (duesRes.data || []) as StudentDue[];
+  } else {
     rawConcessions = lsGet<StudentConcession>(STUDENT_CONCESSIONS_KEY(schoolId));
-    students = lsGet<any>(`myzkool_students_${schoolId}`);
+    students = lsGet<any>(`myzkool_students_${schoolId}`).filter((s: any) => !s.deleted_at);
+    enrollments = lsGet<any>(`myzkool_student_enrollments_${schoolId}`);
     classes = lsGet<any>(`myzkool_classes_${schoolId}`);
     sections = lsGet<any>(`myzkool_sections_${schoolId}`);
-    feeHeads = lsGet<FeeHead>(`myzkool_fee_heads_${schoolId}`);
     rules = lsGet<ConcessionRule>(CONCESSION_RULES_KEY(schoolId));
-    studentDues = lsGet<StudentDue>(DUES_KEY(schoolId));
+    studentDues = lsGet<StudentDue>(DUES_KEY(schoolId)).filter((d) => d.status !== "cancelled");
   }
 
-  // Build lookups
+  // Build lookups with latest deduplicated enrollment priority (academic year first)
   const studentMap = new Map<string, any>(students.map((s) => [s.id, s]));
   const classMap = new Map<string, any>(classes.map((c) => [c.id, c]));
   const sectionMap = new Map<string, any>(sections.map((s) => [s.id, s]));
   const ruleMap = new Map<string, ConcessionRule>(rules.map((r) => [r.id, r]));
 
-  // Build student enrollment lookup for quick class & section resolution
+  const targetAyFilter = filters?.academicYearId && filters.academicYearId !== "all" ? filters.academicYearId : null;
   const studentEnrollmentMap = new Map<string, { classId: string; sectionId?: string }>();
-  for (const enr of enrollments) {
-    if (enr.student_id && (!studentEnrollmentMap.has(enr.student_id) || enr.status === "enrolled")) {
-      studentEnrollmentMap.set(enr.student_id, {
-        classId: enr.class_id,
-        sectionId: enr.section_id,
-      });
+  const sortedEnr = [...enrollments].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+  for (const enr of sortedEnr) {
+    if (!enr.student_id) continue;
+    if (targetAyFilter && enr.academic_year_id && enr.academic_year_id !== targetAyFilter) continue;
+    if (!studentEnrollmentMap.has(enr.student_id)) {
+      studentEnrollmentMap.set(enr.student_id, { classId: enr.class_id, sectionId: enr.section_id });
+    }
+  }
+  for (const enr of sortedEnr) {
+    if (enr.student_id && !studentEnrollmentMap.has(enr.student_id)) {
+      studentEnrollmentMap.set(enr.student_id, { classId: enr.class_id, sectionId: enr.section_id });
     }
   }
 
-  // Enrich concessions with joined names and effective status
+  // Enrich rule-based student_concessions
   const enriched: StudentConcession[] = rawConcessions.map((c) => {
     const st = studentMap.get(c.student_id);
     const enr = studentEnrollmentMap.get(c.student_id);
@@ -204,50 +220,120 @@ export async function getConcessionsOverview(
     };
   });
 
-  // Calculate Metrics from authoritative database records
+  // Scope dues and summary metrics to selected Academic Year when specified
+  const ayScopedDues = targetAyFilter
+    ? studentDues.filter((d) => !d.academic_year_id || d.academic_year_id === targetAyFilter)
+    : studentDues;
+  const ayScopedConcessions = targetAyFilter
+    ? enriched.filter((c) => !c.academic_year_id || c.academic_year_id === targetAyFilter)
+    : enriched;
+
   let activeCount = 0;
   let pendingCount = 0;
   let scheduledCount = 0;
 
-  for (const c of enriched) {
+  for (const c of ayScopedConcessions) {
     if (c.status === "active") activeCount++;
     else if (c.status === "pending") pendingCount++;
     else if (c.status === "scheduled") scheduledCount++;
   }
 
-  // Calculate Discount This Month:
-  // 1. Sum actual concession_paise on student dues due/created in current month
-  // 2. Add monthly active concessions value for active students
-  const currentMonthPrefix = todayStr.slice(0, 7); // e.g. "2026-10"
+  // Compute exact concession amounts applied on dues (no synthetic rupee placeholders)
+  const currentMonthPrefix = todayStr.slice(0, 7);
   let duesConcessionsThisMonth = 0;
-  for (const due of studentDues) {
-    if (due.due_date && due.due_date.startsWith(currentMonthPrefix) && due.concession_paise > 0) {
-      duesConcessionsThisMonth += due.concession_paise;
+  let totalWaiversPaise = 0;
+  let waivedDuesCount = 0;
+
+  const waiverByStudent = new Map<string, DirectFeeWaiverSummary>();
+
+  for (const due of ayScopedDues) {
+    const concPaise = Number(due.concession_paise) || 0;
+    if (concPaise <= 0 && due.status !== "waived") continue;
+
+    waivedDuesCount++;
+    totalWaiversPaise += concPaise;
+    if (due.due_date && due.due_date.startsWith(currentMonthPrefix)) {
+      duesConcessionsThisMonth += concPaise;
     }
+
+    const st = studentMap.get(due.student_id);
+    const enr = studentEnrollmentMap.get(due.student_id);
+    const classId = enr?.classId || st?.admission_class_id || st?.class_id;
+    const cls = classId ? classMap.get(classId) : null;
+    const sec = enr?.sectionId ? sectionMap.get(enr.sectionId) : null;
+
+    const existing = waiverByStudent.get(due.student_id) || {
+      student_id: due.student_id,
+      student_name: st ? [st.first_name, st.last_name].filter(Boolean).join(" ") : "Unknown Student",
+      admission_no: st?.admission_no || "-",
+      class_name: cls?.name || "Unassigned",
+      section_name: sec?.name || "",
+      academic_year_id: due.academic_year_id || targetAyFilter || "",
+      is_rte: Boolean(st?.is_rte),
+      waived_dues_count: 0,
+      gross_paise: 0,
+      concession_paise: 0,
+      net_paise: 0,
+      reason_summary: st?.is_rte ? "RTE 25% Quota Waiver" : "Direct / Structure Waiver",
+    };
+
+    existing.waived_dues_count += 1;
+    existing.gross_paise += Number(due.gross_paise) || 0;
+    existing.concession_paise += concPaise;
+    existing.net_paise += Number(due.net_paise) || 0;
+    waiverByStudent.set(due.student_id, existing);
   }
 
-  // If no dues were generated this month yet, compute discount estimation from active concessions
-  let estimatedMonthlyDiscountPaise = 0;
-  for (const c of enriched) {
+  let directWaivers = Array.from(waiverByStudent.values());
+  if (filters?.search) {
+    const q = filters.search.toLowerCase().trim();
+    directWaivers = directWaivers.filter(
+      (w) =>
+        w.student_name.toLowerCase().includes(q) ||
+        w.admission_no.toLowerCase().includes(q) ||
+        w.class_name.toLowerCase().includes(q) ||
+        w.reason_summary.toLowerCase().includes(q)
+    );
+  }
+  if (filters?.classId && filters.classId !== "all") {
+    directWaivers = directWaivers.filter((w) => {
+      const enr = studentEnrollmentMap.get(w.student_id);
+      const st = studentMap.get(w.student_id);
+      const cId = enr?.classId || st?.admission_class_id || st?.class_id;
+      return cId === filters.classId;
+    });
+  }
+  directWaivers.sort((a, b) => b.concession_paise - a.concession_paise);
+
+  // Compute real fixed/applied concessions from active rules if no dues concessions in current month
+  let activeConcessionRulePaise = 0;
+  for (const c of ayScopedConcessions) {
     if (c.status === "active") {
       if (c.type === "fixed") {
-        estimatedMonthlyDiscountPaise += Math.round(Number(c.value) * 100);
+        activeConcessionRulePaise += Math.round(Number(c.value) * 100);
       } else {
-        // Average monthly estimate for percentage concession (e.g. 10% of ~₹25,000 tuition = ₹2,500)
-        estimatedMonthlyDiscountPaise += Math.round(Number(c.value) * 25000);
+        const studentGross = ayScopedDues
+          .filter((d) => d.student_id === c.student_id && (!c.fee_head_ids?.length || c.fee_head_ids.includes(d.fee_head_id)))
+          .reduce((s, d) => s + (Number(d.gross_paise) || 0), 0);
+        if (studentGross > 0) {
+          activeConcessionRulePaise += Math.round((studentGross * Number(c.value)) / 100);
+        }
       }
     }
   }
 
   const discountThisMonthPaise =
-    duesConcessionsThisMonth > 0 ? duesConcessionsThisMonth : estimatedMonthlyDiscountPaise;
+    duesConcessionsThisMonth > 0 ? duesConcessionsThisMonth : activeConcessionRulePaise;
 
   const metrics: ConcessionSummaryMetrics = {
     activeCount,
     discountThisMonthPaise,
     pendingCount,
     scheduledCount,
-    totalCount: enriched.length,
+    totalCount: ayScopedConcessions.length,
+    totalWaiversPaise,
+    waivedStudentsCount: waiverByStudent.size,
+    waivedDuesCount,
   };
 
   // Filter concessions
@@ -308,7 +394,7 @@ export async function getConcessionsOverview(
   // Sort descending by created_at
   filtered.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
-  return { concessions: filtered, metrics };
+  return { concessions: filtered, directWaivers, metrics };
 }
 
 // ─── Create Student Concession with Approval & Due Application ──────────────
@@ -441,13 +527,9 @@ export async function createStudentConcession(
         await applyConcessionToStudentDues(schoolId, concession, actorId);
       }
 
-      // Cache locally
-      const existing = lsGet<StudentConcession>(STUDENT_CONCESSIONS_KEY(schoolId));
-      lsSet(STUDENT_CONCESSIONS_KEY(schoolId), [concession, ...existing]);
-
       return { concession: data as StudentConcession, approvalRequired: requiresApproval };
     } catch (err: any) {
-      console.warn("Supabase createStudentConcession error, storing locally:", err?.message);
+      return { error: err?.message || "Failed to save concession to database." };
     }
   }
 
@@ -531,11 +613,14 @@ export async function applyConcessionToStudentDues(
     };
 
     if (isSupabaseConfigured) {
-      await supabase
+      const { error: dueUpdateErr } = await supabase
         .from("student_dues")
         .update(updatePayload)
         .eq("id", due.id)
         .eq("school_id", schoolId);
+      if (dueUpdateErr) {
+        throw new Error(dueUpdateErr.message);
+      }
 
       // Log to fee_ledger
       const ledgerRow: FeeLedgerEntry = {
@@ -551,7 +636,10 @@ export async function applyConcessionToStudentDues(
         created_at: now(),
         created_by: actorId ?? null,
       };
-      await supabase.from("fee_ledger").insert(ledgerRow);
+      const { error: ledgerErr } = await supabase.from("fee_ledger").insert(ledgerRow);
+      if (ledgerErr) {
+        throw new Error(ledgerErr.message);
+      }
     } else {
       const allDues = lsGet<StudentDue>(DUES_KEY(schoolId));
       lsSet(
@@ -608,11 +696,12 @@ export async function approveStudentConcession(
 
   if (isSupabaseConfigured) {
     try {
-      await supabase
+      const { error: updateErr } = await supabase
         .from("student_concessions")
         .update(updateFields)
         .eq("id", concessionId)
         .eq("school_id", schoolId);
+      if (updateErr) throw updateErr;
 
       // Update related approval_requests row
       await supabase
@@ -634,19 +723,19 @@ export async function approveStudentConcession(
           actorId
         );
       }
+      return { success: true };
     } catch (e: any) {
       return { success: false, error: e.message };
     }
+  } else {
+    // Update local storage only in offline mode
+    const all = lsGet<StudentConcession>(STUDENT_CONCESSIONS_KEY(schoolId));
+    lsSet(
+      STUDENT_CONCESSIONS_KEY(schoolId),
+      all.map((c) => (c.id === concessionId ? { ...c, ...updateFields } : c))
+    );
+    return { success: true };
   }
-
-  // Update local storage
-  const all = lsGet<StudentConcession>(STUDENT_CONCESSIONS_KEY(schoolId));
-  lsSet(
-    STUDENT_CONCESSIONS_KEY(schoolId),
-    all.map((c) => (c.id === concessionId ? { ...c, ...updateFields } : c))
-  );
-
-  return { success: true };
 }
 
 // ─── Reject Concession ─────────────────────────────────────────────────────
@@ -668,11 +757,12 @@ export async function rejectStudentConcession(
 
   if (isSupabaseConfigured) {
     try {
-      await supabase
+      const { error: updateErr } = await supabase
         .from("student_concessions")
         .update(updateFields)
         .eq("id", concessionId)
         .eq("school_id", schoolId);
+      if (updateErr) throw updateErr;
 
       await supabase
         .from("approval_requests")
@@ -685,18 +775,18 @@ export async function rejectStudentConcession(
         })
         .eq("school_id", schoolId)
         .eq("entity_id", concessionId);
+      return { success: true };
     } catch (e: any) {
       return { success: false, error: e.message };
     }
+  } else {
+    const all = lsGet<StudentConcession>(STUDENT_CONCESSIONS_KEY(schoolId));
+    lsSet(
+      STUDENT_CONCESSIONS_KEY(schoolId),
+      all.map((c) => (c.id === concessionId ? { ...c, ...updateFields } : c))
+    );
+    return { success: true };
   }
-
-  const all = lsGet<StudentConcession>(STUDENT_CONCESSIONS_KEY(schoolId));
-  lsSet(
-    STUDENT_CONCESSIONS_KEY(schoolId),
-    all.map((c) => (c.id === concessionId ? { ...c, ...updateFields } : c))
-  );
-
-  return { success: true };
 }
 
 // ─── Revoke Concession (Rollback un-paid dues) ──────────────────────────────
@@ -733,14 +823,15 @@ export async function revokeStudentConcession(
 
   if (isSupabaseConfigured) {
     try {
-      await supabase
+      const { error: revokeErr } = await supabase
         .from("student_concessions")
         .update(updateFields)
         .eq("id", concessionId)
         .eq("school_id", schoolId);
+      if (revokeErr) throw revokeErr;
 
       // Revert dues that have not been paid
-      const { data: dues } = await supabase
+      const { data: dues, error: duesErr } = await supabase
         .from("student_dues")
         .select("*")
         .eq("school_id", schoolId)
@@ -748,13 +839,14 @@ export async function revokeStudentConcession(
         .eq("academic_year_id", concession.academic_year_id)
         .neq("status", "paid")
         .neq("status", "cancelled");
+      if (duesErr) throw duesErr;
 
       for await (const due of (dues || []) as StudentDue[]) {
         if (due.concession_paise > 0) {
           const revertedPaise = due.concession_paise;
           const restoredNet = due.gross_paise;
           const restoredBalance = Math.max(0, restoredNet - due.paid_paise);
-          await supabase
+          const { error: dueUpdateErr } = await supabase
             .from("student_dues")
             .update({
               concession_paise: 0,
@@ -765,9 +857,10 @@ export async function revokeStudentConcession(
             })
             .eq("id", due.id)
             .eq("school_id", schoolId);
+          if (dueUpdateErr) throw dueUpdateErr;
 
           // Write ledger reversal
-          await supabase.from("fee_ledger").insert({
+          const { error: ledgerErr } = await supabase.from("fee_ledger").insert({
             id: uuid(),
             school_id: schoolId,
             student_id: due.student_id,
@@ -780,20 +873,21 @@ export async function revokeStudentConcession(
             created_at: now(),
             created_by: actorId,
           });
+          if (ledgerErr) throw ledgerErr;
         }
       }
+      return { success: true };
     } catch (e: any) {
       return { success: false, error: e.message };
     }
+  } else {
+    const all = lsGet<StudentConcession>(STUDENT_CONCESSIONS_KEY(schoolId));
+    lsSet(
+      STUDENT_CONCESSIONS_KEY(schoolId),
+      all.map((c) => (c.id === concessionId ? { ...c, ...updateFields } : c))
+    );
+    return { success: true };
   }
-
-  const all = lsGet<StudentConcession>(STUDENT_CONCESSIONS_KEY(schoolId));
-  lsSet(
-    STUDENT_CONCESSIONS_KEY(schoolId),
-    all.map((c) => (c.id === concessionId ? { ...c, ...updateFields } : c))
-  );
-
-  return { success: true };
 }
 
 // ─── Delete Concession ─────────────────────────────────────────────────────
@@ -809,16 +903,18 @@ export async function deleteStudentConcession(
         .eq("id", concessionId)
         .eq("school_id", schoolId);
       if (error) throw error;
+      return { success: true };
     } catch (e: any) {
       return { success: false, error: e.message };
     }
+  } else {
+    const all = lsGet<StudentConcession>(STUDENT_CONCESSIONS_KEY(schoolId));
+    lsSet(
+      STUDENT_CONCESSIONS_KEY(schoolId),
+      all.filter((c) => c.id !== concessionId)
+    );
+    return { success: true };
   }
-  const all = lsGet<StudentConcession>(STUDENT_CONCESSIONS_KEY(schoolId));
-  lsSet(
-    STUDENT_CONCESSIONS_KEY(schoolId),
-    all.filter((c) => c.id !== concessionId)
-  );
-  return { success: true };
 }
 
 // ─── Upload Supporting Document ────────────────────────────────────────────
@@ -848,18 +944,19 @@ export async function uploadConcessionDocument(
         upsert: false,
       });
 
-      if (!error && data) {
-        const { data: publicUrlData } = supabase.storage
-          .from("school-assets")
-          .getPublicUrl(data.path);
-        return { url: publicUrlData.publicUrl, name: file.name };
+      if (error || !data) {
+        return { name: file.name, error: error?.message || "Failed to upload supporting document." };
       }
+      const { data: publicUrlData } = supabase.storage
+        .from("school-assets")
+        .getPublicUrl(data.path);
+      return { url: publicUrlData.publicUrl, name: file.name };
     } catch (e: any) {
-      console.warn("Storage upload error:", e.message);
+      return { name: file.name, error: e?.message || "Failed to upload supporting document." };
     }
   }
 
-  // Fallback: create base64 object URL
+  // Offline-only fallback: create base64 object URL
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = () => {

@@ -31,7 +31,7 @@ import {
   FileText,
 } from "lucide-react";
 import { useAuth } from "../../../hooks/useAuth";
-import { getInvoiceById, cancelInvoice } from "../../../services/invoiceService";
+import { getInvoiceById, cancelInvoice, updateInvoiceDueDate } from "../../../services/invoiceService";
 import { getFeeSettings } from "../../../services/feeSetupService";
 import type { StudentInvoice, FeeSettings } from "../../../types/fees";
 import { generateInvoiceHTML, printInvoiceHTML, downloadInvoicePDF, formatCurrencyPaise } from "../../../lib/invoiceTemplate";
@@ -41,7 +41,7 @@ export default function InvoiceDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { school: authSchool, schoolId: authSchoolId } = useAuth() as any;
-  const activeSchoolId = authSchool?.id || authSchoolId || "default-school";
+  const activeSchoolId = authSchool?.id || authSchoolId || "";
 
   const [invoice, setInvoice] = useState<StudentInvoice | null>(null);
   const [settings, setSettings] = useState<FeeSettings | null>(null);
@@ -59,7 +59,6 @@ export default function InvoiceDetailPage() {
 
   // Editable invoice fields
   const [editDueDate, setEditDueDate] = useState("");
-  const [editNotes, setEditNotes] = useState("");
 
   const loadInvoiceData = useCallback(async () => {
     if (!id) return;
@@ -76,7 +75,6 @@ export default function InvoiceDetailPage() {
       } else {
         setInvoice(inv);
         setEditDueDate(inv.due_date || "");
-        setEditNotes(inv.notes || "");
       }
       setSettings(s);
     } catch (err: any) {
@@ -105,18 +103,17 @@ export default function InvoiceDetailPage() {
 
   const fmt = (p: number) => formatCurrencyPaise(p, settings?.amount_format || "indian", settings?.decimal_places ?? 2);
 
-  // School branding for template
+  // School branding for template (strictly sourced from active school & fee settings)
   const schoolBranding = useMemo(() => {
     return {
-      name: authSchool?.name || "Peace Convent School",
-      address: authSchool?.address || "Near Main Road, Mawai, Uttar Pradesh - 222001",
-      phone: authSchool?.contact_phone || authSchool?.phone || "+91 98765 43210",
-      email: authSchool?.official_email || authSchool?.email || "info@peaceconvent.edu.in",
+      name: authSchool?.name || "School Office",
+      address: authSchool?.address || undefined,
+      phone: authSchool?.contact_phone || authSchool?.phone || undefined,
+      email: authSchool?.official_email || authSchool?.email || undefined,
       logo_url: settings?.logo_url || authSchool?.logo_url || null,
       signature_url: settings?.signature_url || null,
       signatory_name: settings?.signatory_name || "Principal",
       signatory_designation: settings?.signatory_designation || "Principal",
-      upi_id: "peaceconvent@upi",
     };
   }, [authSchool, settings]);
 
@@ -161,7 +158,7 @@ export default function InvoiceDetailPage() {
   const handleRecordPayment = () => {
     if (!invoice) return;
     // Navigate to Collect Fee workflow preselecting the student
-    navigate(`/admin/fees/collect?student_id=${invoice.student_id}&invoice_no=${encodeURIComponent(invoice.invoice_no)}`);
+    navigate(`/admin/fees/collect?student=${invoice.student_id}&invoice_no=${encodeURIComponent(invoice.invoice_no)}`);
   };
 
   if (loading) {
@@ -356,12 +353,12 @@ export default function InvoiceDetailPage() {
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-medium">Payment Mode</span>
-                <span className="font-bold text-slate-900">{(invoice.payment_mode || "UPI").toUpperCase()}</span>
+                <span className="font-bold text-slate-900">{invoice.payment_mode ? invoice.payment_mode.toUpperCase() : "—"}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-medium">Transaction ID</span>
                 <span className="font-bold text-slate-900 font-mono text-[11px]">
-                  {invoice.transaction_id || "1234567890"}
+                  {invoice.transaction_id || "—"}
                 </span>
               </div>
             </div>
@@ -381,7 +378,7 @@ export default function InvoiceDetailPage() {
               <div>
                 <h4 className="text-sm font-bold text-slate-900 leading-tight">{invoice.student_name}</h4>
                 <p className="text-[11px] text-slate-500">
-                  Admission No. <strong className="text-slate-800">{invoice.admission_no}</strong>
+                  Admission No. <strong className="text-slate-800">{invoice.admission_no || "—"}</strong>
                 </p>
               </div>
             </div>
@@ -390,20 +387,20 @@ export default function InvoiceDetailPage() {
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-medium">Class & Section</span>
                 <span className="font-bold text-slate-900">
-                  {invoice.class_name} {invoice.section_name ? `- ${invoice.section_name}` : ""}
+                  {invoice.class_name || "—"}{invoice.section_name ? ` - ${invoice.section_name}` : ""}
                 </span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-medium">Roll No.</span>
-                <span className="font-bold text-slate-900">{invoice.roll_no || "12"}</span>
+                <span className="font-bold text-slate-900">{invoice.roll_no || "—"}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-medium">Parent/Guardian</span>
-                <span className="font-bold text-slate-900">{invoice.guardian_name || "Rajesh Sharma"}</span>
+                <span className="font-bold text-slate-900">{invoice.guardian_name || "—"}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-medium">Phone</span>
-                <span className="font-bold text-slate-900 font-mono">{invoice.guardian_phone || "+91 98765 43210"}</span>
+                <span className="font-bold text-slate-900 font-mono">{invoice.guardian_phone || "—"}</span>
               </div>
             </div>
           </div>
@@ -423,19 +420,23 @@ export default function InvoiceDetailPage() {
               </div>
               <div>
                 <h2 className="text-lg font-black text-slate-900 leading-tight">{schoolBranding.name}</h2>
-                <p className="text-xs text-slate-500 mt-0.5">{schoolBranding.address}</p>
-                <p className="text-xs text-slate-500 flex items-center gap-3 mt-1">
-                  <span>📞 {schoolBranding.phone}</span>
-                  <span>✉️ {schoolBranding.email}</span>
-                </p>
+                {schoolBranding.address && <p className="text-xs text-slate-500 mt-0.5">{schoolBranding.address}</p>}
+                {(schoolBranding.phone || schoolBranding.email) && (
+                  <p className="text-xs text-slate-500 flex items-center gap-3 mt-1">
+                    {schoolBranding.phone && <span>📞 {schoolBranding.phone}</span>}
+                    {schoolBranding.email && <span>✉️ {schoolBranding.email}</span>}
+                  </p>
+                )}
               </div>
             </div>
 
             <div className="text-right shrink-0">
               <h3 className="text-xl font-black text-blue-600 tracking-wider">INVOICE</h3>
-              <p className="text-xs text-slate-500 font-semibold mt-0.5">
-                Academic Session {invoice.academic_year_name || "2025-26"}
-              </p>
+              {invoice.academic_year_name && (
+                <p className="text-xs text-slate-500 font-semibold mt-0.5">
+                  Academic Session {invoice.academic_year_name}
+                </p>
+              )}
             </div>
           </div>
 
@@ -443,9 +444,9 @@ export default function InvoiceDetailPage() {
           <div className="grid grid-cols-2 gap-4 bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs">
             <div className="space-y-1.5">
               <div className="flex"><span className="w-28 text-slate-500 font-medium">Student Name</span><span className="w-3">:</span><strong className="text-slate-900">{invoice.student_name}</strong></div>
-              <div className="flex"><span className="w-28 text-slate-500 font-medium">Admission No.</span><span className="w-3">:</span><strong className="text-slate-900">{invoice.admission_no}</strong></div>
-              <div className="flex"><span className="w-28 text-slate-500 font-medium">Class & Section</span><span className="w-3">:</span><strong className="text-slate-900">{invoice.class_name} {invoice.section_name ? `- ${invoice.section_name}` : ""}</strong></div>
-              <div className="flex"><span className="w-28 text-slate-500 font-medium">Parent/Guardian</span><span className="w-3">:</span><strong className="text-slate-900">{invoice.guardian_name || "Rajesh Sharma"}</strong></div>
+              <div className="flex"><span className="w-28 text-slate-500 font-medium">Admission No.</span><span className="w-3">:</span><strong className="text-slate-900">{invoice.admission_no || "—"}</strong></div>
+              <div className="flex"><span className="w-28 text-slate-500 font-medium">Class & Section</span><span className="w-3">:</span><strong className="text-slate-900">{invoice.class_name || "—"}{invoice.section_name ? ` - ${invoice.section_name}` : ""}</strong></div>
+              <div className="flex"><span className="w-28 text-slate-500 font-medium">Parent/Guardian</span><span className="w-3">:</span><strong className="text-slate-900">{invoice.guardian_name || "—"}</strong></div>
             </div>
 
             <div className="space-y-1.5">
@@ -537,28 +538,40 @@ export default function InvoiceDetailPage() {
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1 text-xs">
               <div className="flex justify-between">
                 <span className="text-slate-500">Payment Mode</span>
-                <span className="font-bold text-slate-900">: {(invoice.payment_mode || "UPI").toUpperCase()}</span>
+                <span className="font-bold text-slate-900">: {invoice.payment_mode ? invoice.payment_mode.toUpperCase() : "—"}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Transaction ID</span>
-                <span className="font-bold text-slate-900 font-mono">: {invoice.transaction_id || "1234567890"}</span>
+                <span className="font-bold text-slate-900 font-mono">: {invoice.transaction_id || "—"}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Payment Date</span>
-                <span className="font-bold text-slate-900">: {invoice.payment_date || invoice.invoice_date || "15 Oct 2025"}</span>
+                <span className="font-bold text-slate-900">: {invoice.payment_date || (receivedPaise > 0 ? invoice.invoice_date : "—") || "—"}</span>
               </div>
             </div>
 
-            <div className="p-3 bg-white border border-slate-200 rounded-xl flex items-center gap-3 text-xs">
-              <div className="w-12 h-12 bg-slate-100 rounded-lg flex items-center justify-center shrink-0 border border-slate-200">
-                <QrCode className="w-8 h-8 text-slate-700" />
+            {((settings as any)?.upi_id || authSchool?.upi_id) ? (
+              <div className="p-3 bg-white border border-slate-200 rounded-xl flex items-center gap-3 text-xs">
+                <div className="w-12 h-12 bg-slate-100 rounded-lg flex items-center justify-center shrink-0 border border-slate-200">
+                  <QrCode className="w-8 h-8 text-slate-700" />
+                </div>
+                <div>
+                  <div className="font-bold text-slate-900">Scan to Pay</div>
+                  <div className="text-[11px] text-slate-500">UPI ID: <strong>{(settings as any)?.upi_id || authSchool?.upi_id}</strong></div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">UPI Apps Accepted</div>
+                </div>
               </div>
-              <div>
-                <div className="font-bold text-slate-900">Scan to Pay</div>
-                <div className="text-[11px] text-slate-500">UPI ID: <strong>peaceconvent@upi</strong></div>
-                <div className="text-[10px] text-slate-400 mt-0.5">GPay • PhonePe • Paytm</div>
+            ) : (
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-3 text-xs text-slate-600">
+                <div className="w-10 h-10 bg-white rounded-lg flex items-center justify-center shrink-0 border border-slate-200">
+                  <FileText className="w-5 h-5 text-blue-600" />
+                </div>
+                <div>
+                  <div className="font-bold text-slate-900">Payment Instructions</div>
+                  <div className="text-[11px] text-slate-500">Pay via School Accounts Counter or authorized payment link.</div>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Terms and Signature */}
@@ -696,11 +709,11 @@ export default function InvoiceDetailPage() {
                 {invoice.payments.map((p, idx) => (
                   <div key={p.receipt_id || idx} className="p-2.5 bg-slate-50 border border-slate-100 rounded-xl text-xs space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-700">{p.receipt_date || "15 Oct 2025"}</span>
+                      <span className="font-semibold text-slate-700">{p.receipt_date || "—"}</span>
                       <span className="font-extrabold text-slate-900">₹ {(p.amount_paise / 100).toLocaleString("en-IN")}</span>
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-slate-500">
-                      <span>{(p.payment_mode || "UPI").toUpperCase()} • {p.receipt_no || "1234567890"}</span>
+                      <span>{(p.payment_mode || "—").toUpperCase()}{p.receipt_no ? ` • ${p.receipt_no}` : ""}</span>
                       <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                         Success
                       </span>
@@ -711,11 +724,11 @@ export default function InvoiceDetailPage() {
             ) : receivedPaise > 0 ? (
               <div className="p-2.5 bg-slate-50 border border-slate-100 rounded-xl text-xs space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-700">{invoice.payment_date || "15 Oct 2025"}</span>
+                  <span className="font-semibold text-slate-700">{invoice.payment_date || "—"}</span>
                   <span className="font-extrabold text-slate-900">₹ {(receivedPaise / 100).toLocaleString("en-IN")}</span>
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span>{(invoice.payment_mode || "UPI").toUpperCase()} • {invoice.transaction_id || "1234567890"}</span>
+                  <span>{(invoice.payment_mode || "—").toUpperCase()}{invoice.transaction_id ? ` • ${invoice.transaction_id}` : ""}</span>
                   <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                     Success
                   </span>
@@ -744,8 +757,12 @@ export default function InvoiceDetailPage() {
 
             <div className="space-y-3 text-xs">
               <p className="text-slate-600">
-                Send fee notification and payment link to <strong>{invoice.guardian_name || "Parent"}</strong> at{" "}
-                <strong>{invoice.guardian_phone || "+91 98765 43210"}</strong>.
+                Send fee notification to <strong>{invoice.guardian_name || "Parent"}</strong>
+                {invoice.guardian_phone ? (
+                  <> at <strong>{invoice.guardian_phone}</strong>.</>
+                ) : (
+                  <> (no phone number recorded on file).</>
+                )}
               </p>
 
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl font-mono text-[11px] text-slate-700">
@@ -763,17 +780,17 @@ export default function InvoiceDetailPage() {
               </button>
               <button
                 type="button"
+                disabled={!invoice.guardian_phone}
                 onClick={() => {
-                  const phone = invoice.guardian_phone?.replace(/[^0-9]/g, "") || "9876543210";
+                  const phone = (invoice.guardian_phone || "").replace(/[^0-9]/g, "");
+                  if (!phone) return;
                   const text = encodeURIComponent(
                     `Dear Parent, fee invoice ${invoice.invoice_no} of ₹${fmt(balancePaise)} for ${invoice.student_name} (Class ${invoice.class_name}) is due on ${invoice.due_date}. - ${schoolBranding.name}`
                   );
                   window.open(`https://wa.me/${phone}?text=${text}`, "_blank");
                   setShowSendModal(false);
-                  setActionSuccess("WhatsApp message window opened!");
-                  setTimeout(() => setActionSuccess(null), 3000);
                 }}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5"
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Share2 className="w-3.5 h-3.5" />
                 <span>Send via WhatsApp</span>
@@ -860,16 +877,6 @@ export default function InvoiceDetailPage() {
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
                 />
               </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Invoice Notes</label>
-                <textarea
-                  rows={3}
-                  value={editNotes}
-                  onChange={(e) => setEditNotes(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                />
-              </div>
             </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -882,15 +889,25 @@ export default function InvoiceDetailPage() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setInvoice((prev) => prev ? ({ ...prev, due_date: editDueDate, notes: editNotes }) : null);
+                disabled={actionLoading || !editDueDate}
+                onClick={async () => {
+                  if (!invoice || !editDueDate) return;
+                  setActionLoading(true);
+                  const dueIds = (invoice.line_items || []).map((li) => li.due_id).filter(Boolean);
+                  const res = await updateInvoiceDueDate(activeSchoolId, dueIds, editDueDate);
+                  setActionLoading(false);
+                  if (!res.success) {
+                    setError(res.error || "Failed to update due date.");
+                    return;
+                  }
                   setShowEditModal(false);
-                  setActionSuccess("Invoice updated successfully!");
+                  setActionSuccess("Due date updated.");
+                  loadInvoiceData();
                   setTimeout(() => setActionSuccess(null), 3000);
                 }}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold disabled:opacity-50"
               >
-                Save Changes
+                {actionLoading ? "Saving..." : "Save Changes"}
               </button>
             </div>
           </div>

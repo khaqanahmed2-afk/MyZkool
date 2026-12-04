@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   CheckCircle2,
@@ -11,9 +11,16 @@ import {
   Clock,
   Settings2,
   Zap,
+  Loader2,
 } from "lucide-react";
-import { getFeeHeads } from "../../../services/feeSetupService";
-import { getFeeTerms } from "../../../services/feeSetupService";
+import {
+  getFeeHeads,
+  getFeeTerms,
+  getFeeStructures,
+  getConcessionRules,
+  getLateFeeRules,
+  getFeeSettings,
+} from "../../../services/feeSetupService";
 import { useAuth } from "../../../hooks/useAuth";
 import { FeeNavHeader } from "../../../components/admin/fees/FeeNavHeader";
 
@@ -68,6 +75,14 @@ const CHECKLIST: ChecklistItem[] = [
     required: false,
   },
   {
+    id: "previous_balance",
+    label: "Previous Year Balance",
+    description: "Manage opening arrears, bulk entry, Excel import & carry-forward.",
+    href: "/admin/fees/setup/previous-balance",
+    icon: IndianRupee,
+    required: false,
+  },
+  {
     id: "settings",
     label: "Fee & Receipt Settings",
     description: "Configure billing preferences, receipt templates, school branding, payment options, and print settings.",
@@ -81,43 +96,81 @@ export default function FeeSetupChecklist() {
   const navigate = useNavigate();
   const { school: authSchool, schoolId: authSchoolId, loading: authLoading } = useAuth() as any;
   const [doneMask, setDoneMask] = useState<Record<string, boolean>>({});
-  const loadingRef = useRef(true);
+  const [loading, setLoading] = useState(true);
 
   const activeSchoolId = authSchool?.id || authSchoolId || null;
 
   useEffect(() => {
     if (authLoading) return;
     if (!activeSchoolId) {
-      loadingRef.current = false;
+      setLoading(false);
       return;
     }
 
     let isMounted = true;
 
     async function check() {
-      loadingRef.current = true;
+      setLoading(true);
       try {
         const mask: Record<string, boolean> = {};
-        const { heads } = await getFeeHeads(activeSchoolId!);
+
+        // Run all checks in parallel to keep load fast
+        const [
+          headsRes,
+          termsRes,
+          structuresRes,
+          concessionsRes,
+          lateFeesRes,
+          settingsRes,
+        ] = await Promise.allSettled([
+          getFeeHeads(activeSchoolId!),
+          // getFeeTerms needs an academicYearId — pass empty string to get all terms for school
+          getFeeTerms(activeSchoolId!, ""),
+          getFeeStructures(activeSchoolId!),
+          getConcessionRules(activeSchoolId!),
+          getLateFeeRules(activeSchoolId!),
+          getFeeSettings(activeSchoolId!),
+        ]);
+
         if (!isMounted) return;
-        mask["heads"] = (heads || []).length > 0;
-        // terms check using dummy year — just flag as done if any terms exist in localStorage
-        const allKeys = typeof localStorage !== "undefined"
-          ? Object.keys(localStorage).filter(k => k.startsWith(`myzkool_fee_terms_${activeSchoolId}_`))
-          : [];
-        mask["terms"] = allKeys.some(k => {
-          try { return JSON.parse(localStorage.getItem(k) || "[]").length > 0; } catch { return false; }
-        });
-        mask["structures"] = false;
-        mask["concessions"] = false;
-        mask["late_fees"] = false;
-        mask["settings"] = false;
+
+        mask["heads"] =
+          headsRes.status === "fulfilled"
+            ? (headsRes.value.heads || []).length > 0
+            : false;
+
+        mask["terms"] =
+          termsRes.status === "fulfilled"
+            ? (termsRes.value.terms || []).length > 0
+            : false;
+
+        mask["structures"] =
+          structuresRes.status === "fulfilled"
+            ? (structuresRes.value.structures || []).length > 0
+            : false;
+
+        mask["concessions"] =
+          concessionsRes.status === "fulfilled"
+            ? (concessionsRes.value.rules || []).length > 0
+            : false;
+
+        mask["late_fees"] =
+          lateFeesRes.status === "fulfilled"
+            ? (lateFeesRes.value.rules || []).length > 0
+            : false;
+
+        // Settings are "done" if the school has saved at least a school name in fee_settings
+        mask["settings"] =
+          settingsRes.status === "fulfilled"
+            ? !!(settingsRes.value.settings?.receipt_header_title || settingsRes.value.settings?.receipt_prefix)
+            : false;
+
         setDoneMask(mask);
       } catch (err) {
         console.warn("Checklist load error:", err);
       } finally {
         if (isMounted) {
-          loadingRef.current = false;
+          setLoading(false);
         }
       }
     }
@@ -143,10 +196,11 @@ export default function FeeSetupChecklist() {
       {/* Progress bar */}
       <div className="mb-6 bg-white border border-[#E6EAF3] rounded-xl p-5">
         <div className="flex items-center justify-between mb-3">
-          <span className="text-sm font-semibold text-[#141A2E]">
-            {doneCount} of {CHECKLIST.length} done
+          <span className="text-sm font-semibold text-[#141A2E] flex items-center gap-2">
+            {loading && <Loader2 className="w-4 h-4 animate-spin text-[#2158E0]" />}
+            {loading ? "Checking fee setup status..." : `${doneCount} of ${CHECKLIST.length} done`}
           </span>
-          <span className="text-xs text-[#5B6478]">{progress}% complete</span>
+          <span className="text-xs text-[#5B6478]">{loading ? "—" : `${progress}% complete`}</span>
         </div>
         <div className="w-full bg-gray-100 rounded-full h-2">
           <div
@@ -200,10 +254,10 @@ export default function FeeSetupChecklist() {
             All required steps are complete. Generate dues for all students now.
           </p>
           <button
-            onClick={() => navigate("/admin/fees/dues")}
+            onClick={() => navigate("/admin/fees/student-fees")}
             className="bg-white text-[#2158E0] font-semibold text-sm px-6 py-2.5 rounded-lg hover:bg-blue-50 transition-colors"
           >
-            Generate Dues for All Students
+            Open Student Fee Accounts
           </button>
         </div>
       )}

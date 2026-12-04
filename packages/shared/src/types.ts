@@ -9,6 +9,7 @@ export type Paise = number;
 export type UserRole =
   | 'owner'
   | 'admin'
+  | 'exam_controller'
   | 'accountant'
   | 'teacher'
   | 'driver'
@@ -82,4 +83,27 @@ export type PermissionKey =
   | 'users.invite'
   | 'users.manage'
   | 'audit.view'
-  | 'integrations.manage';
+  | 'integrations.manage'
+  // Academics permissions
+  | 'academics.read'
+  | 'academics.config.manage'
+  | 'academics.classes.manage'
+  | 'academics.subjects.manage'
+  | 'academics.timetable.manage'
+  | 'academics.syllabus.manage'
+  | 'academics.lesson_plans.write'
+  | 'academics.lesson_plans.approve'
+  | 'academics.homework.manage'
+  | 'academics.promotion.execute'
+  | 'academics.reports.view'
+  // Examination permissions
+  | 'exams.read'
+  | 'exams.setup.manage'
+  | 'exams.schedule.manage'
+  | 'exams.admit_cards.manage'
+  | 'exams.marks.enter'
+  | 'exams.marks.approve'
+  | 'exams.grading.manage'
+  | 'exams.results.publish'
+  | 'exams.report_cards.manage'
+  | 'exams.reports.view';

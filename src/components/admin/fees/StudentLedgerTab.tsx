@@ -6,20 +6,22 @@ import { StudentFeeLedgerView } from "./studentLedger/StudentFeeLedgerView";
 interface Props {
   studentId: string;
   studentName?: string;
+  academicYearId?: string;
+  mode?: "embedded" | "page";
+  showHeader?: boolean;
   onExportData?: () => void;
 }
 
 /**
- * StudentLedgerTab
- *
- * Embeddable tab component for Student Profile (Fees tab)
- * and standalone StudentLedgerPage (/admin/fees/students/:id).
- *
- * Hosts the simplified, production-ready fee management experience
- * with reconciled metrics, 7 dedicated tabs, primary action controls,
- * and seamless Supabase integration.
+ * Embeddable Student Fee Management Tab & Page Wrapper
  */
-export default function StudentLedgerTab({ studentId, onExportData }: Props) {
+export default function StudentLedgerTab({
+  studentId,
+  academicYearId,
+  mode = "embedded",
+  showHeader = true,
+  onExportData,
+}: Props) {
   const { schoolId, school } = useAuth();
   const navigate = useNavigate();
 
@@ -39,12 +41,14 @@ export default function StudentLedgerTab({ studentId, onExportData }: Props) {
         studentId={studentId}
         schoolId={schoolId}
         schoolName={schoolName}
-        onCollectPayment={(stdId) => {
-          navigate(`/admin/fees/collect?student=${stdId}`);
+        academicYearId={academicYearId}
+        onCollectPayment={(stdId, ayId) => {
+          const ayQuery = ayId ? `&academicYearId=${encodeURIComponent(ayId)}` : "";
+          navigate(`/admin/fees/collect?student=${encodeURIComponent(stdId)}${ayQuery}`);
         }}
         onExportData={onExportData}
-        mode="embedded"
-        showHeader={false}
+        mode={mode}
+        showHeader={showHeader}
       />
     </div>
   );

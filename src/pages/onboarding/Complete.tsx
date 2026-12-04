@@ -298,7 +298,7 @@ export default function Complete() {
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
             {[
-              { title: "1. School profile", desc: school.subdomain + ".myzkool.com" },
+              { title: "1. School profile", desc: school.subdomain + ".myzkool.in" },
               {
                 title: "2. Academic year",
                 desc: academicYear

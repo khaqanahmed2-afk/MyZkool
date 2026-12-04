@@ -78,7 +78,7 @@ const mockSettingsStore: Record<string, PlatformSetting> = {
     category: "branding",
     value: {
       platformName: "MyZkool SaaS",
-      supportEmail: "support@myzkool.com",
+      supportEmail: "support@myzkool.in",
       tagline: "Next-Gen Multi-Tenant School Management Platform",
       logoUrl: "/logo.svg",
     },
@@ -101,7 +101,7 @@ const mockSettingsStore: Record<string, PlatformSetting> = {
     category: "email",
     value: {
       provider: "SendGrid",
-      fromAddress: "noreply@myzkool.com",
+      fromAddress: "noreply@myzkool.in",
       fromName: "MyZkool Platform Notifications",
       dailyQuota: 50000,
       status: "connected",

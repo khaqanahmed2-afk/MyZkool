@@ -50,7 +50,7 @@ async function runTestSuite() {
   const dashboardItem = findNavItem("Dashboard");
   const academicsItem = findNavItem("Academics");
   const attendanceItem = findNavItem("Attendance");
-  const examsItem = findNavItem("Examinations");
+  const examsItem = findNavItem("Examination");
 
   // ─── 1. Primary Bug Verification: /admin/students/new ───────────────────
   console.log("1. Verification on /admin/students/new (New Student Admission):");
@@ -194,34 +194,40 @@ async function runTestSuite() {
       "Dashboard is NOT active on /admin/students/new"
     );
 
-    // Academics (/admin/settings/classes)
+    // Academics (/admin/academics - expandable parent section with children)
     assert(
-      isNavItemActive(academicsItem, "/admin/settings/classes", ALL_NAV_HREFS) === true,
-      "Academics is active on /admin/settings/classes"
+      Array.isArray(academicsItem.children) &&
+        academicsItem.children.some((c) => c.href === "/admin/academics/classes") &&
+        academicsItem.children.some((c) => c.href === "/admin/academics/subjects") &&
+        academicsItem.children.some((c) => c.href === "/admin/academics/sessions"),
+      "Academics has expandable Phase 1 child routes"
     );
     assert(
       isNavItemActive(academicsItem, "/admin/students/new", ALL_NAV_HREFS) === false,
       "Academics is NOT active on /admin/students/new"
     );
 
-    // Attendance (/admin/attendance)
+    // Attendance (/admin/attendance - expandable parent section with children)
     assert(
-      isNavItemActive(attendanceItem, "/admin/attendance", ALL_NAV_HREFS) === true,
-      "Attendance is active on /admin/attendance"
+      Array.isArray(attendanceItem.children) &&
+        attendanceItem.children.some((c) => c.href === "/admin/attendance"),
+      "Attendance has expandable child routes"
     );
     assert(
       isNavItemActive(attendanceItem, "/admin/students/new", ALL_NAV_HREFS) === false,
       "Attendance is NOT active on /admin/students/new"
     );
 
-    // Exams (/admin/exams)
+    // Examination (/admin/examinations - independent expandable parent section)
     assert(
-      isNavItemActive(examsItem, "/admin/exams", ALL_NAV_HREFS) === true,
-      "Examinations is active on /admin/exams"
+      Array.isArray(examsItem.children) &&
+        examsItem.children.some((c) => c.href === "/admin/examinations") &&
+        !academicsItem.children?.some((c) => c.href.startsWith("/admin/examinations")),
+      "Examination is independent from Academics with its own child routes"
     );
     assert(
       isNavItemActive(examsItem, "/admin/students/new", ALL_NAV_HREFS) === false,
-      "Examinations is NOT active on /admin/students/new"
+      "Examination is NOT active on /admin/students/new"
     );
   }
 

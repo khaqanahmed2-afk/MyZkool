@@ -15,6 +15,10 @@
  */
 
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
+import {
+  recordPreviousYearBalance,
+  normalizeAcademicYearLabel,
+} from "./previousFeeBalanceService";
 
 function toPostgresByteaHex(value: string): string {
   const bytes = new TextEncoder().encode(value);
@@ -4072,8 +4076,16 @@ export async function admitStudentTransactional(
     // STEP 2: Create Student record
     const studentId = crypto.randomUUID();
     const timestamp = new Date().toISOString();
-    const prevYearBalanceRupees = Math.max(0, Number(payload.step8_fee?.previous_year_balance_rupees || 0));
+    const rawPrevBalanceRupees = Number(payload.step8_fee?.previous_year_balance_rupees || 0);
+    if (Number.isNaN(rawPrevBalanceRupees) || rawPrevBalanceRupees < 0) {
+      throw new Error("Previous year balance cannot be negative.");
+    }
+    const prevYearBalanceRupees = Math.round(rawPrevBalanceRupees * 100) / 100;
     const prevYearBalancePaise = Math.round(prevYearBalanceRupees * 100);
+    const prevYearLabel = payload.step8_fee?.previous_academic_year_label?.trim() || "";
+    if (prevYearBalancePaise > 0 && !prevYearLabel) {
+      throw new Error("Previous academic year is required when previous year balance is greater than ₹0.");
+    }
     const studentRecord: Student = {
       id: studentId,
       school_id: schoolId,
@@ -4090,7 +4102,7 @@ export async function admitStudentTransactional(
       mother_tongue: payload.step1_basic.mother_tongue,
       is_rte: payload.step3_academic.is_rte,
       photo_path: payload.step1_basic.photo_path,
-      previous_year_balance_paise: prevYearBalancePaise,
+      previous_year_balance_paise: 0,
       aadhaar_enc: encryptedAadhaar as any,
       aadhaar_last4: aadhaarLast4,
       aadhaar_hash: aadhaarHash,
@@ -4702,86 +4714,39 @@ export async function admitStudentTransactional(
       createdFeeAssignmentId = feeRes.assignmentId || null;
     }
 
-    // Carry forward Previous Year Balance as a dedicated student_dues row when > 0
-    if (prevYearBalancePaise > 0 && academicYearId) {
-      const dueDateStr = admissionDate || timestamp.split("T")[0];
-      if (isSupabaseConfigured) {
-        try {
-          let { data: headRow } = await supabase
-            .from("fee_heads")
-            .select("id")
-            .eq("school_id", schoolId)
-            .in("code", ["previous_year_balance", "tuition_fee"])
-            .limit(1)
-            .maybeSingle();
+    // Persist Previous Year Balance ONLY after student & fee assignment succeed (atomic & idempotent)
+    if (prevYearBalancePaise > 0 && academicYearId && prevYearLabel) {
+      const pybRes = await recordPreviousYearBalance({
+        schoolId,
+        studentId,
+        currentAcademicYearId: academicYearId,
+        sourceAcademicYearId: payload.step8_fee?.previous_academic_year_id || null,
+        sourceAcademicYearLabel: prevYearLabel,
+        amountPaise: prevYearBalancePaise,
+        entrySource: "ADMISSION_WIZARD",
+        remarks: payload.step8_fee?.previous_year_balance_remarks || null,
+        idempotencyKey: `admission:${studentId}:${normalizeAcademicYearLabel(prevYearLabel)}`,
+        actorId,
+      });
 
-          if (!headRow) {
-            const { data: anyHead } = await supabase
-              .from("fee_heads")
-              .select("id")
-              .eq("school_id", schoolId)
-              .limit(1)
-              .maybeSingle();
-            headRow = anyHead;
-          }
+      if (!pybRes.success) {
+        throw new Error(pybRes.error || "Failed to record previous year balance.");
+      }
 
-          if (headRow?.id) {
-            const dueId = crypto.randomUUID();
-            const { error: dueErr } = await supabase.from("student_dues").insert({
-              id: dueId,
-              school_id: schoolId,
-              student_id: studentId,
-              academic_year_id: academicYearId,
-              fee_head_id: headRow.id,
-              source: "carry_forward",
-              description: "Previous Year Balance",
-              gross_paise: prevYearBalancePaise,
-              concession_paise: 0,
-              net_paise: prevYearBalancePaise,
-              paid_paise: 0,
-              balance_paise: prevYearBalancePaise,
-              due_date: dueDateStr,
-              status: "pending",
-              created_by: isValidUuid(actorId) ? actorId : null,
-              created_at: timestamp,
-              updated_at: timestamp,
-            });
-            if (!dueErr) {
-              rollbackStack.push(async () => {
-                await supabase.from("student_dues").delete().eq("id", dueId).eq("school_id", schoolId);
-              });
-            }
-          }
-        } catch (err) {
-          console.warn("Could not create carry_forward due row:", err);
-        }
-      } else {
-        const duesKey = `myzkool_student_dues_${schoolId}`;
-        const duesCached = localStorage.getItem(duesKey);
-        const allDues: any[] = duesCached ? JSON.parse(duesCached) : [];
-        const dueId = crypto.randomUUID();
-        allDues.push({
-          id: dueId,
-          school_id: schoolId,
-          student_id: studentId,
-          academic_year_id: academicYearId,
-          fee_head_id: "previous_year_balance",
-          source: "carry_forward",
-          description: "Previous Year Balance",
-          gross_paise: prevYearBalancePaise,
-          concession_paise: 0,
-          net_paise: prevYearBalancePaise,
-          paid_paise: 0,
-          balance_paise: prevYearBalancePaise,
-          due_date: dueDateStr,
-          status: "pending",
-          created_at: timestamp,
-          updated_at: timestamp,
-        });
-        localStorage.setItem(duesKey, JSON.stringify(allDues));
+      if (pybRes.due_id && !pybRes.idempotent) {
+        const createdDueId = pybRes.due_id;
         rollbackStack.push(async () => {
-          const cur = JSON.parse(localStorage.getItem(duesKey) || "[]");
-          localStorage.setItem(duesKey, JSON.stringify(cur.filter((d: any) => d.id !== dueId)));
+          if (isSupabaseConfigured) {
+            await supabase.from("fee_ledger").delete().eq("due_id", createdDueId).eq("school_id", schoolId);
+            await supabase.from("student_dues").delete().eq("id", createdDueId).eq("school_id", schoolId);
+          } else {
+            const duesKey = `myzkool_student_dues_${schoolId}`;
+            const cur = JSON.parse(localStorage.getItem(duesKey) || "[]");
+            localStorage.setItem(duesKey, JSON.stringify(cur.filter((d: any) => d.id !== createdDueId)));
+            const ledKey = `myzkool_fee_ledger_${schoolId}`;
+            const curLed = JSON.parse(localStorage.getItem(ledKey) || "[]");
+            localStorage.setItem(ledKey, JSON.stringify(curLed.filter((l: any) => l.due_id !== createdDueId)));
+          }
         });
       }
     }
@@ -5837,6 +5802,46 @@ export async function updateStudentFromWizard(
             academicYearId: payload.step3_academic.academic_year_id,
             isRte: payload.step3_academic.is_rte,
             admissionType: payload.step3_academic.admission_type,
+            actorId,
+          });
+        }
+      }
+
+      // Idempotent Previous Year Balance registration during edit (never duplicates or silently overwrites existing)
+      const editPybRupees = Number(payload.step8_fee?.previous_year_balance_rupees || 0);
+      const editPybLabel = payload.step8_fee?.previous_academic_year_label?.trim() || "";
+      const editAyId = payload.step3_academic?.academic_year_id;
+      if (editPybRupees > 0 && editPybLabel && editAyId) {
+        const editPybPaise = Math.round(editPybRupees * 100);
+        // Check if student already has any active carry_forward due before inserting from wizard edit
+        let hasActivePyb = false;
+        if (isSupabaseConfigured) {
+          const { data: existingPyb } = await supabase
+            .from("student_dues")
+            .select("id")
+            .eq("school_id", schoolId)
+            .eq("student_id", studentId)
+            .eq("source", "carry_forward")
+            .neq("status", "cancelled")
+            .limit(1);
+          hasActivePyb = Boolean(existingPyb && existingPyb.length > 0);
+        } else {
+          const curDues = JSON.parse(localStorage.getItem(`myzkool_student_dues_${schoolId}`) || "[]");
+          hasActivePyb = curDues.some(
+            (d: any) => d.student_id === studentId && d.source === "carry_forward" && d.status !== "cancelled"
+          );
+        }
+        if (!hasActivePyb) {
+          await recordPreviousYearBalance({
+            schoolId,
+            studentId,
+            currentAcademicYearId: editAyId,
+            sourceAcademicYearId: payload.step8_fee?.previous_academic_year_id || null,
+            sourceAcademicYearLabel: editPybLabel,
+            amountPaise: editPybPaise,
+            entrySource: "ADMISSION_WIZARD",
+            remarks: payload.step8_fee?.previous_year_balance_remarks || null,
+            idempotencyKey: `admission:${studentId}:${normalizeAcademicYearLabel(editPybLabel)}`,
             actorId,
           });
         }

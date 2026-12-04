@@ -42,12 +42,21 @@ const PublicSchoolWebsite = lazy(() => import("./pages/public/PublicSchoolWebsit
 import { getSubdomainFromHost } from "./utils/subdomain";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 
+function isSchoolTenantHost(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname.toLowerCase();
+  if (getSubdomainFromHost(host)) return true;
+  return (
+    Boolean(host) &&
+    !host.includes("localhost") &&
+    !host.includes("127.0.0.1") &&
+    !host.includes("myzkool") &&
+    !host.endsWith(".vercel.app")
+  );
+}
+
 function RootPage() {
-  const hostSubdomain =
-    typeof window !== "undefined"
-      ? getSubdomainFromHost(window.location.hostname)
-      : null;
-  if (hostSubdomain) {
+  if (isSchoolTenantHost()) {
     return (
       <ErrorBoundary fallbackTitle="School Website Error">
         <PublicSchoolWebsite />
@@ -89,18 +98,40 @@ export default function App() {
           {/* Public landing page or custom tenant subdomain on root */}
           <Route path="/" element={<RootPage />} />
 
-          {/* Dedicated About Us page */}
-          <Route path="/about" element={<AboutPage />} />
+          {/* Dedicated About Us page (or school '/about' page on tenant domain) */}
+          <Route
+            path="/about"
+            element={
+              isSchoolTenantHost() ? (
+                <ErrorBoundary fallbackTitle="School Website Error">
+                  <PublicSchoolWebsite />
+                </ErrorBoundary>
+              ) : (
+                <AboutPage />
+              )
+            }
+          />
 
-          {/* Public Legal & Trust pages */}
-          <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+          {/* Public Legal & Trust pages (defer to tenant site if accessed on a school domain/subdomain) */}
+          <Route
+            path="/privacy-policy"
+            element={
+              isSchoolTenantHost() ? (
+                <ErrorBoundary fallbackTitle="School Website Error">
+                  <PublicSchoolWebsite />
+                </ErrorBoundary>
+              ) : (
+                <PrivacyPolicyPage />
+              )
+            }
+          />
           <Route path="/terms-of-service" element={<TermsOfServicePage />} />
           <Route path="/refund-policy" element={<RefundPolicyPage />} />
           <Route path="/grievance-officer" element={<GrievanceRedressalPage />} />
 
-          {/* Public School Website direct path routes */}
+          {/* Public School Website direct path routes (supporting nested subpages) */}
           <Route
-            path="/s/:subdomain"
+            path="/s/:subdomain/*"
             element={
               <ErrorBoundary fallbackTitle="School Website Error">
                 <PublicSchoolWebsite />
@@ -108,7 +139,7 @@ export default function App() {
             }
           />
           <Route
-            path="/school/:subdomain"
+            path="/school/:subdomain/*"
             element={
               <ErrorBoundary fallbackTitle="School Website Error">
                 <PublicSchoolWebsite />

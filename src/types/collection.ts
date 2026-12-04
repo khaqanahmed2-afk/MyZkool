@@ -122,6 +122,8 @@ export interface CollectInput {
   selected_due_ids?: string[];
   /** Total cash/UPI/card handed over */
   payments: CollectPaymentLine[];
+  /** Optional amount (in paise) of existing student advance credit to apply FIFO */
+  apply_advance_credit_paise?: number;
   remarks?: string;
   payment_group_id?: string;         // for family payment
   source?: ReceiptSource;

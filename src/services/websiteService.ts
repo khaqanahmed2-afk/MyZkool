@@ -44,7 +44,7 @@ export function formatSchoolWebsiteUrl(subdomain: string): string {
   const baseDomain =
     typeof import.meta !== "undefined" && import.meta.env?.VITE_PUBLIC_DOMAIN
       ? import.meta.env.VITE_PUBLIC_DOMAIN
-      : "myzkool.com";
+      : "myzkool.in";
   return `https://${cleanSubdomain}.${baseDomain}`;
 }
 
@@ -216,7 +216,7 @@ export async function initializeSchoolWebsite({
   }
 
   // Role authorization guard: Teachers, Accountants, Parents cannot configure website
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return {
       website: null,
       pages: [],
@@ -404,7 +404,7 @@ export async function updateSchoolWebsite({
   }
 
   // Role authorization guard
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return {
       success: false,
       error: `Unauthorized: Role '${userRole}' cannot update school website settings.`,
@@ -530,7 +530,7 @@ export async function createWebsitePage({
     return { success: false, error: "schoolId and websiteId are required." };
   }
 
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: `Unauthorized: Role '${userRole}' cannot create pages.` };
   }
 
@@ -643,7 +643,7 @@ export async function toggleWebsitePage({
   isEnabled: boolean;
   userRole?: string;
 }): Promise<{ success: boolean; error?: string }> {
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: "Unauthorized." };
   }
 
@@ -710,7 +710,7 @@ export async function updateWebsitePage({
   isEnabled?: boolean;
   userRole?: string;
 }): Promise<{ success: boolean; page?: WebsitePage; error?: string }> {
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: "Unauthorized: Insufficient permissions." };
   }
 
@@ -807,7 +807,7 @@ export async function deleteWebsitePage({
   pageId: string;
   userRole?: string;
 }): Promise<{ success: boolean; error?: string }> {
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: "Unauthorized: Insufficient permissions." };
   }
 
@@ -871,7 +871,7 @@ export async function reorderWebsitePages({
   orderedPageIds: string[];
   userRole?: string;
 }): Promise<{ success: boolean; pages?: WebsitePage[]; error?: string }> {
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: "Unauthorized." };
   }
 
@@ -1026,8 +1026,9 @@ export const ALLOWED_IMAGE_MIME_TYPES = [
 export const MAX_IMAGE_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 /**
- * Uploads a school image asset to Supabase Storage (bucket: 'school-assets')
- * with graceful fallback to secure client object URL.
+ * Uploads a school image asset via the authenticated Website Media API (enforcing
+ * quota, magic-byte validation, WebP optimization, and Media Library registration),
+ * with direct Supabase Storage + website_media fallback if the API route is unavailable.
  */
 export async function uploadWebsiteAsset({
   schoolId,
@@ -1044,7 +1045,8 @@ export async function uploadWebsiteAsset({
   if (!file) {
     return { success: false, error: "No file was selected for upload." };
   }
-  if (!ALLOWED_IMAGE_MIME_TYPES.includes(file.type.toLowerCase())) {
+  const normalizedMime = (file.type || "").toLowerCase();
+  if (!ALLOWED_IMAGE_MIME_TYPES.includes(normalizedMime)) {
     return {
       success: false,
       error: `Invalid file format (${file.type}). Allowed formats: JPG, JPEG, PNG, WebP.`,
@@ -1058,16 +1060,113 @@ export async function uploadWebsiteAsset({
     };
   }
 
+  const safeCategory =
+    (category || "general").toLowerCase().replace(/[^a-z0-9-_]/g, "") || "general";
   const ext = file.name.split(".").pop() || "png";
   const sanitizedName = file.name
     .replace(/\.[^/.]+$/, "")
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "-")
     .substring(0, 30);
-  const filePath = `${schoolId}/${category}/${Date.now()}_${sanitizedName}.${ext}`;
+  const filePath = `${schoolId}/${safeCategory}/${Date.now()}_${sanitizedName}.${ext}`;
 
   if (isSupabaseConfigured) {
+    // 1. Prefer authenticated backend /api/website/media/upload (optimizes, enforces quota, syncs DB)
+    if (typeof window !== "undefined" && typeof FileReader !== "undefined" && typeof fetch === "function") {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        if (token) {
+          const base64Content = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(String(reader.result || ""));
+            reader.onerror = () => reject(new Error("Failed to read file."));
+            reader.readAsDataURL(file);
+          });
+
+          const apiRes = await fetch("/api/website/media/upload", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              file_name: file.name,
+              mime_type: normalizedMime,
+              base64_content: base64Content,
+              category: safeCategory,
+              folder: safeCategory,
+            }),
+          });
+
+          const contentType = apiRes.headers.get("content-type") || "";
+          if (contentType.includes("application/json")) {
+            const payload = await apiRes.json().catch(() => ({}));
+            if (apiRes.ok && payload?.data?.media?.file_url) {
+              return { success: true, url: payload.data.media.file_url };
+            }
+            // Respect explicit validation / quota rejections (400 / 403 / 413)
+            if (apiRes.status >= 400 && apiRes.status < 500 && apiRes.status !== 404) {
+              return {
+                success: false,
+                error: payload?.error || `Upload rejected (${apiRes.status}).`,
+              };
+            }
+          }
+        }
+      } catch {
+        // Fall through to direct Supabase upload if API route is unreachable
+      }
+    }
+
+    // 2. Direct Supabase Storage fallback with quota enforcement & full website_media metadata
     try {
+      const [{ data: subs }, { data: siteRow }, { data: existingMedia }, authUserRes] =
+        await Promise.all([
+          supabase
+            .from("school_subscriptions")
+            .select("status, subscription_plans(slug)")
+            .eq("school_id", schoolId)
+            .order("created_at", { ascending: false })
+            .limit(5),
+          supabase
+            .from("school_websites")
+            .select("id, website_storage_limit_bytes")
+            .eq("school_id", schoolId)
+            .maybeSingle(),
+          supabase
+            .from("website_media")
+            .select("file_size")
+            .eq("school_id", schoolId),
+          supabase.auth.getUser().catch(() => null),
+        ]);
+
+      const subList = Array.isArray(subs) ? subs : [];
+      const activeSub =
+        subList.find((s: any) => s?.status === "active" || s?.status === "trialing") || subList[0];
+      const planSlug = String((activeSub as any)?.subscription_plans?.slug || "basic").toLowerCase();
+      const proLimit = Math.round(1.5 * 1024 * 1024 * 1024);
+      const basicLimit = 500 * 1024 * 1024;
+      const limitBytes =
+        (siteRow as any)?.website_storage_limit_bytes
+          ? Number((siteRow as any).website_storage_limit_bytes)
+          : planSlug === "pro"
+          ? proLimit
+          : planSlug === "custom"
+          ? proLimit * 2
+          : basicLimit;
+
+      const usedBytes = (existingMedia || []).reduce(
+        (sum: number, r: any) => sum + Number(r.file_size || 0),
+        0
+      );
+      if (usedBytes + file.size > limitBytes) {
+        return {
+          success: false,
+          error: `Storage quota exceeded (${(usedBytes / (1024 * 1024)).toFixed(1)} MB used of ${(limitBytes / (1024 * 1024)).toFixed(0)} MB allowed).`,
+        };
+      }
+
       const { data, error } = await supabase.storage
         .from("school-assets")
         .upload(filePath, file, {
@@ -1085,14 +1184,23 @@ export async function uploadWebsiteAsset({
         if (publicUrlData?.publicUrl) {
           const finalUrl = publicUrlData.publicUrl;
           try {
-            await supabase.from("website_media").insert({
-              school_id: schoolId,
-              file_name: file.name,
-              file_url: finalUrl,
-              file_size: file.size,
-              mime_type: file.type,
-              category: category,
-            });
+            await supabase.from("website_media").upsert(
+              {
+                school_id: schoolId,
+                website_id: (siteRow as any)?.id || null,
+                file_name: file.name,
+                file_url: finalUrl,
+                file_size: file.size,
+                mime_type: file.type,
+                category: safeCategory,
+                folder: safeCategory,
+                object_key: filePath,
+                bucket: "school-assets",
+                storage_provider: "supabase_storage",
+                uploaded_by: authUserRes?.data?.user?.id || null,
+              },
+              { onConflict: "school_id,file_url", ignoreDuplicates: true }
+            );
           } catch (mediaErr) {
             console.warn("website_media insert note:", mediaErr);
           }
@@ -1258,7 +1366,7 @@ export async function saveHomePageContent({
     return { success: false, error: "schoolId and websiteId are required." };
   }
 
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: "Unauthorized." };
   }
 
@@ -1516,7 +1624,7 @@ export async function updateAdmissionEnquiryStatus({
   notes?: string;
   userRole?: string;
 }): Promise<{ success: boolean; error?: string }> {
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: "Unauthorized: Insufficient permissions." };
   }
 
@@ -1598,7 +1706,11 @@ export async function getWebsitePosts({
       if (error) {
         console.warn("Supabase getWebsitePosts error:", error);
       } else if (data) {
-        return { posts: data as WebsitePost[] };
+        const nowIso = new Date().toISOString();
+        const filtered = isPublishedOnly
+          ? (data as any[]).filter((p) => !p.expiry_date || p.expiry_date > nowIso)
+          : data;
+        return { posts: filtered as WebsitePost[] };
       }
     } catch (err) {
       console.warn("Supabase connection error in getWebsitePosts:", err);
@@ -1614,7 +1726,12 @@ export async function getWebsitePosts({
     }
     if (isPublishedOnly) {
       const now = new Date().toISOString();
-      list = list.filter((p) => p.is_published && p.publication_date <= now);
+      list = list.filter(
+        (p: any) =>
+          p.is_published &&
+          p.publication_date <= now &&
+          (!p.expiry_date || p.expiry_date > now)
+      );
     }
     return { posts: list };
   } catch {
@@ -1636,7 +1753,7 @@ export async function createWebsitePost({
   post: Partial<WebsitePost>;
   userRole?: string;
 }): Promise<{ success: boolean; post?: WebsitePost; error?: string }> {
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: "Unauthorized: Insufficient permissions." };
   }
   if (!post.title || !post.title.trim()) {
@@ -1712,7 +1829,7 @@ export async function updateWebsitePost({
   post: Partial<WebsitePost>;
   userRole?: string;
 }): Promise<{ success: boolean; post?: WebsitePost; error?: string }> {
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: "Unauthorized: Insufficient permissions." };
   }
 
@@ -1776,7 +1893,7 @@ export async function deleteWebsitePost({
   postId: string;
   userRole?: string;
 }): Promise<{ success: boolean; error?: string }> {
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: "Unauthorized: Insufficient permissions." };
   }
 
@@ -1869,7 +1986,7 @@ export async function deleteWebsiteMedia({
   mediaId: string;
   userRole?: string;
 }): Promise<{ success: boolean; error?: string }> {
-  if (userRole && !["school_admin", "super_admin"].includes(userRole)) {
+  if (userRole && !["owner", "admin", "school_admin", "super_admin"].includes(userRole)) {
     return { success: false, error: "Unauthorized: Insufficient permissions." };
   }
 

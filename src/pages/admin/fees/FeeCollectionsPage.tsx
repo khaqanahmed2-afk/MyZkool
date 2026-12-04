@@ -8,7 +8,6 @@ import {
   Search,
   Plus,
   Download,
-  Filter,
   X,
   ChevronDown,
   ChevronLeft,
@@ -20,7 +19,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   RotateCcw,
-  SlidersHorizontal,
   FileSpreadsheet,
   CheckSquare,
   Lock,
@@ -43,35 +41,22 @@ import { formatPaise } from "../../../lib/amountInWords";
 import { ReceiptDetailsModal } from "../../../components/admin/fees/ReceiptDetailsModal";
 import type { PaymentMode } from "../../../types/collection";
 
-const PAYMENT_METHOD_TABS = [
-  { id: "all", label: "All Payments" },
-  { id: "cash", label: "Cash" },
-  { id: "upi", label: "UPI" },
-  { id: "bank_transfer", label: "Bank Transfer" },
-  { id: "cheque", label: "Cheque" },
-  { id: "online", label: "Online" },
-  { id: "failed", label: "Failed" },
-  { id: "cancelled", label: "Cancelled" },
-  { id: "refunded", label: "Refunded" },
-  { id: "reversed", label: "Reversed" },
-] as const;
-
 type SortColumn = "date" | "amount" | "receipt_no" | "student_name" | "class_name" | "payment_method" | "status";
 
 export default function FeeCollectionsPage() {
-  const { schoolId, school } = useAuth();
+  const { schoolId, school, currentAcademicYear } = useAuth() as any;
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
   // Filters state
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [academicYearId, setAcademicYearId] = useState("");
+  const [academicYearId, setAcademicYearId] = useState(currentAcademicYear?.id || "");
   const [selectedClassId, setSelectedClassId] = useState("all");
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState("all");
-  const [dateRange, setDateRange] = useState<"all" | "today" | "yesterday" | "this_week" | "this_month" | "custom">("today");
+  const [dateRange, setDateRange] = useState<"all" | "today" | "yesterday" | "this_week" | "this_month" | "custom">("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
-  const [activeTab, setActiveTab] = useState<string>("all");
+  const [isToolsDropdownOpen, setIsToolsDropdownOpen] = useState(false);
 
   // Sorting state
   const [sortBy, setSortBy] = useState<SortColumn>("date");
@@ -142,7 +127,6 @@ export default function FeeCollectionsPage() {
         paymentMethod: selectedPaymentMethod,
         dateRange,
         status: selectedStatus,
-        methodTab: activeTab,
         page: currentPage,
         pageSize,
         sortBy,
@@ -157,9 +141,11 @@ export default function FeeCollectionsPage() {
       setClassesList(data.classes);
       setYearsList(data.academicYears);
 
-      // Default academic year if not yet set
       if (!academicYearId && data.academicYears.length > 0) {
-        const cur = data.academicYears.find((y) => y.is_current) || data.academicYears[0];
+        const cur =
+          (currentAcademicYear?.id && data.academicYears.find((y) => y.id === currentAcademicYear.id)) ||
+          data.academicYears.find((y) => y.is_current) ||
+          data.academicYears[0];
         setAcademicYearId(cur.id);
       }
     } catch (err: any) {
@@ -172,11 +158,11 @@ export default function FeeCollectionsPage() {
     schoolId,
     debouncedSearch,
     academicYearId,
+    currentAcademicYear?.id,
     selectedClassId,
     selectedPaymentMethod,
     dateRange,
     selectedStatus,
-    activeTab,
     currentPage,
     pageSize,
     sortBy,
@@ -198,11 +184,6 @@ export default function FeeCollectionsPage() {
     setCurrentPage(1);
   };
 
-  const handleTabChange = (tabId: string) => {
-    setActiveTab(tabId);
-    setCurrentPage(1);
-  };
-
   const handleClearFilters = () => {
     setSearchInput("");
     setDebouncedSearch("");
@@ -210,7 +191,6 @@ export default function FeeCollectionsPage() {
     setSelectedPaymentMethod("all");
     setDateRange("all");
     setSelectedStatus("all");
-    setActiveTab("all");
     setCurrentPage(1);
   };
 
@@ -326,81 +306,89 @@ export default function FeeCollectionsPage() {
 
   return (
     <div className="space-y-6 pb-16 animate-in fade-in duration-200">
-      {/* 1. Page Header (Matches Reference Image) */}
+      {/* 1. Compact Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-[#141A2E] tracking-tight">Fee Collections</h1>
-          <p className="text-sm text-[#5B6478] mt-0.5">
-            Track payments, receipts and daily fee collection.
+          <h1 className="text-2xl font-bold text-[#141A2E] font-display tracking-tight">Fee Collections</h1>
+          <p className="text-xs text-[#5B6478] mt-0.5">
+            Track counter receipts, online payments, and daily fee deposits.
           </p>
         </div>
 
-        {/* Action Controls */}
+        {/* Consolidated Action Controls */}
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Quick Date Selector: Today */}
-          <button
-            type="button"
-            onClick={() => setDateRange(dateRange === "today" ? "all" : "today")}
-            className={`flex items-center gap-1.5 px-3 py-2 border rounded-xl text-xs font-semibold transition-colors cursor-pointer shadow-2xs shrink-0 ${
-              dateRange === "today"
-                ? "bg-[#EBF2FE] border-blue-200 text-[#2563EB]"
-                : "bg-white border-[#E6EAF3] text-gray-700 hover:bg-gray-50 hover:border-gray-300"
-            }`}
-          >
-            <Calendar className={`w-3.5 h-3.5 ${dateRange === "today" ? "text-[#2563EB]" : "text-gray-500"}`} />
-            <span>Today</span>
-          </button>
+          {/* Accounting Tools Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setIsToolsDropdownOpen(!isToolsDropdownOpen);
+                setIsExportDropdownOpen(false);
+              }}
+              className="flex items-center gap-1.5 px-3 py-2 bg-white border border-[#E6EAF3] rounded-xl text-xs font-semibold text-[#141A2E] hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+            >
+              <span>Accounting Tools</span>
+              <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isToolsDropdownOpen ? "rotate-180" : ""}`} />
+            </button>
 
-          {/* Cheque Register Shortcut */}
-          <Link
-            to="/admin/fees/cheques"
-            className="flex items-center gap-1.5 px-3 py-2 bg-white border border-[#E6EAF3] rounded-xl text-xs font-semibold text-gray-700 hover:bg-gray-50 hover:border-gray-300 hover:text-[#2563EB] transition-colors shadow-2xs shrink-0 cursor-pointer"
-            title="Manage Cheques & Clearances"
-          >
-            <CheckSquare className="w-3.5 h-3.5 text-gray-500" />
-            <span>Cheque Register</span>
-          </Link>
-
-          {/* Day Close Shortcut */}
-          <Link
-            to="/admin/fees/day-close"
-            className="flex items-center gap-1.5 px-3 py-2 bg-white border border-[#E6EAF3] rounded-xl text-xs font-semibold text-gray-700 hover:bg-gray-50 hover:border-gray-300 hover:text-[#2563EB] transition-colors shadow-2xs shrink-0 cursor-pointer"
-            title="Day Close & Cash Reconciliation"
-          >
-            <Lock className="w-3.5 h-3.5 text-gray-500" />
-            <span>Day Close</span>
-          </Link>
-
-          {/* Refunds Register Shortcut */}
-          <Link
-            to="/admin/fees/refunds"
-            className="flex items-center gap-1.5 px-3 py-2 bg-white border border-[#E6EAF3] rounded-xl text-xs font-semibold text-gray-700 hover:bg-gray-50 hover:border-gray-300 hover:text-[#2563EB] transition-colors shadow-2xs shrink-0 cursor-pointer"
-            title="Refunds Register & Reversals"
-          >
-            <Undo2 className="w-3.5 h-3.5 text-gray-500" />
-            <span>Refunds Register</span>
-          </Link>
-
-          {/* Fee & Receipt Settings Shortcut */}
-          <Link
-            to="/admin/fees/setup/settings"
-            className="flex items-center gap-1.5 px-3 py-2 bg-white border border-[#E6EAF3] rounded-xl text-xs font-semibold text-gray-700 hover:bg-gray-50 hover:border-gray-300 hover:text-[#2563EB] transition-colors shadow-2xs shrink-0 cursor-pointer"
-            title="Configure Billing Preferences, Receipt Templates, Branding & Payment Options"
-          >
-            <Settings className="w-3.5 h-3.5 text-gray-500" />
-            <span>Fee & Receipt Settings</span>
-          </Link>
+            {isToolsDropdownOpen && (
+              <>
+                <div aria-hidden="true" className="fixed inset-0 z-20" onClick={() => setIsToolsDropdownOpen(false)} />
+                <div className="absolute right-0 mt-1.5 w-52 bg-white border border-[#E6EAF3] rounded-xl shadow-lg z-30 py-1.5 divide-y divide-slate-100">
+                  <div className="py-0.5">
+                    <Link
+                      to="/admin/fees/cheques"
+                      onClick={() => setIsToolsDropdownOpen(false)}
+                      className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-[#EFF6FF] hover:text-[#2563EB]"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Cheque Register</span>
+                    </Link>
+                    <Link
+                      to="/admin/fees/day-close"
+                      onClick={() => setIsToolsDropdownOpen(false)}
+                      className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-[#EFF6FF] hover:text-[#2563EB]"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Day Close</span>
+                    </Link>
+                    <Link
+                      to="/admin/fees/refunds"
+                      onClick={() => setIsToolsDropdownOpen(false)}
+                      className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-[#EFF6FF] hover:text-[#2563EB]"
+                    >
+                      <Undo2 className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Refunds Register</span>
+                    </Link>
+                  </div>
+                  <div className="py-0.5">
+                    <Link
+                      to="/admin/fees/setup/settings"
+                      onClick={() => setIsToolsDropdownOpen(false)}
+                      className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-[#EFF6FF] hover:text-[#2563EB]"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Fee & Receipt Settings</span>
+                    </Link>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
 
           {/* Export Dropdown */}
           <div className="relative">
             <button
               type="button"
-              onClick={() => setIsExportDropdownOpen(!isExportDropdownOpen)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-white border border-[#E6EAF3] rounded-xl text-xs font-semibold text-gray-700 hover:bg-gray-50 hover:border-gray-300 hover:text-[#2563EB] transition-colors shadow-2xs shrink-0 cursor-pointer"
+              onClick={() => {
+                setIsExportDropdownOpen(!isExportDropdownOpen);
+                setIsToolsDropdownOpen(false);
+              }}
+              className="flex items-center gap-1.5 px-3 py-2 bg-white border border-[#E6EAF3] rounded-xl text-xs font-semibold text-[#141A2E] hover:bg-slate-50 transition-colors shadow-2xs shrink-0 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5 text-gray-500" />
+              <Download className="w-3.5 h-3.5 text-slate-500" />
               <span>Export</span>
-              <ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${isExportDropdownOpen ? "rotate-180" : ""}`} />
+              <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isExportDropdownOpen ? "rotate-180" : ""}`} />
             </button>
 
             {isExportDropdownOpen && (
@@ -446,18 +434,21 @@ export default function FeeCollectionsPage() {
           </div>
         </div>
 
-        {/* Card 2: This Month */}
+        {/* Card 2: Total Collected (Period / Session) */}
         <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 sm:p-5 flex items-start gap-4 shadow-2xs hover:shadow-sm transition-shadow">
-          <div className="w-11 h-11 rounded-xl bg-[#EBF2FE] text-[#2158E0] flex items-center justify-center shrink-0">
+          <div className="w-11 h-11 rounded-xl bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center shrink-0">
             <Calendar className="w-5 h-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-gray-500 leading-none">This Month</p>
-            <h3 className="text-xl sm:text-2xl font-black text-[#141A2E] mt-1.5">
-              {formatPaise(summary.thisMonthPaise)}
+            <p className="text-xs font-semibold text-gray-500 leading-none">
+              {dateRange === "all" ? "Session Collections" : "Period Collections"}
+            </p>
+            <h3 className="text-xl sm:text-2xl font-bold font-display text-[#141A2E] tabular-nums mt-1.5">
+              {formatPaise(summary.periodPaise ?? summary.thisMonthPaise)}
             </h3>
-            <p className="text-xs text-[#5B6478] mt-1 truncate" title={`${summary.thisMonthCount} settled payments`}>
-              <span className="font-semibold text-gray-700">{summary.thisMonthCount}</span> settled payments
+            <p className="text-xs text-[#5B6478] mt-1 truncate">
+              <span className="font-semibold text-gray-700">{summary.periodCount ?? summary.thisMonthCount}</span> settled
+              {" "}• Month: {formatPaise(summary.thisMonthPaise)}
               {summary.cancelledCount && summary.cancelledCount > 0 ? (
                 <span className="text-gray-400 text-[11px] ml-1">({summary.cancelledCount} voided)</span>
               ) : null}
@@ -465,34 +456,36 @@ export default function FeeCollectionsPage() {
           </div>
         </div>
 
-        {/* Card 3: Online Payments */}
+        {/* Card 3: Digital / Online Payments */}
         <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 sm:p-5 flex items-start gap-4 shadow-2xs hover:shadow-sm transition-shadow">
-          <div className="w-11 h-11 rounded-xl bg-[#F3E8FF] text-[#7E22CE] flex items-center justify-center shrink-0">
+          <div className="w-11 h-11 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center shrink-0">
             <Landmark className="w-5 h-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-gray-500 leading-none">Online Payments</p>
-            <h3 className="text-xl sm:text-2xl font-black text-[#141A2E] mt-1.5">
+            <p className="text-xs font-semibold text-gray-500 leading-none">Digital & Bank</p>
+            <h3 className="text-xl sm:text-2xl font-bold font-display text-[#141A2E] tabular-nums mt-1.5">
               {formatPaise(summary.onlinePaise)}
             </h3>
             <p className="text-xs text-[#5B6478] mt-1 truncate">
-              {summary.onlineCount} transactions
+              {summary.onlineCount} UPI / transfer / online tx
             </p>
           </div>
         </div>
 
-        {/* Card 4: Cash Payments */}
+        {/* Card 4: Cash & Cheque Payments */}
         <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 sm:p-5 flex items-start gap-4 shadow-2xs hover:shadow-sm transition-shadow">
-          <div className="w-11 h-11 rounded-xl bg-[#FFF4E5] text-[#D97706] flex items-center justify-center shrink-0">
+          <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
             <Banknote className="w-5 h-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-gray-500 leading-none">Cash Payments</p>
-            <h3 className="text-xl sm:text-2xl font-black text-[#141A2E] mt-1.5">
-              {formatPaise(summary.cashPaise)}
+            <p className="text-xs font-semibold text-gray-500 leading-none">
+              {(summary.chequePaise || 0) > 0 ? "Cash & Cheque" : "Cash Payments"}
+            </p>
+            <h3 className="text-xl sm:text-2xl font-bold font-display text-[#141A2E] tabular-nums mt-1.5">
+              {formatPaise(summary.cashPaise + (summary.chequePaise || 0))}
             </h3>
             <p className="text-xs text-[#5B6478] mt-1 truncate">
-              {summary.cashCount} transactions
+              {summary.cashCount} cash{(summary.chequeCount || 0) > 0 ? ` • ${summary.chequeCount} cheque` : " transactions"}
             </p>
           </div>
         </div>
@@ -606,11 +599,11 @@ export default function FeeCollectionsPage() {
               }}
               className="w-full px-3 py-1.5 bg-[#F8FAFC] border border-[#E6EAF3] rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB]"
             >
+              <option value="all">All Dates (Session)</option>
               <option value="today">Today</option>
               <option value="yesterday">Yesterday</option>
               <option value="this_week">This Week</option>
               <option value="this_month">This Month</option>
-              <option value="all">All Time</option>
             </select>
           </div>
 
@@ -648,27 +641,6 @@ export default function FeeCollectionsPage() {
               <span>Reset</span>
             </button>
           </div>
-        </div>
-
-        {/* Quick Tabs Row */}
-        <div className="pt-2 border-t border-[#E6EAF3] flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-          {PAYMENT_METHOD_TABS.map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleTabChange(tab.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                  isActive
-                    ? "bg-[#2563EB] text-white shadow-2xs"
-                    : "bg-[#F8FAFC] text-gray-600 hover:bg-gray-100 hover:text-gray-900 border border-transparent"
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
         </div>
       </div>
 
@@ -854,7 +826,13 @@ export default function FeeCollectionsPage() {
 
                       {/* Invoice(s) */}
                       <td className="py-3.5 px-4 text-gray-600">
-                        {tx.invoice_numbers.join(", ") || "—"}
+                        {tx.invoice_numbers.length > 0 ? (
+                          tx.invoice_numbers.join(", ")
+                        ) : (
+                          <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#EFF6FF] text-[#2563EB]">
+                            Advance Deposit
+                          </span>
+                        )}
                       </td>
 
                       {/* Amount */}

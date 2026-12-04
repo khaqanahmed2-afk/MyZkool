@@ -20,6 +20,8 @@ import { computeAllocation, validateAllocation } from "../lib/feeAllocation";
 import { nextReceiptNo } from "./counterService";
 import { getFeeSettings } from "./feeSetupService";
 import { getStudentDues } from "./feeDuesService";
+import { invalidateStudentFeeLedgerCache } from "./studentFeeLedgerService";
+import { syncLocalStudentPreviousYearCache } from "./previousFeeBalanceService";
 export { getStudentDues };
 import { isUUID } from "../lib/receiptTemplate";
 import type {
@@ -71,7 +73,7 @@ export function getTodayIST(): string {
 }
 
 // ─── Day close check ──────────────────────────────────────────────────────────
-async function isDateClosed(schoolId: string, dateStr: string): Promise<boolean> {
+export async function isDateClosed(schoolId: string, dateStr: string): Promise<boolean> {
   if (isSupabaseConfigured) {
     const { data } = await supabase.from("day_closings")
       .select("id, status").eq("school_id", schoolId).eq("business_date", dateStr).maybeSingle();
@@ -94,7 +96,7 @@ async function collectFeesLocal(
 ): Promise<CollectResult> {
   // 1. Idempotency check
   const idempMap = lsGetMap<string>(IDEMPOTENCY_KEY(schoolId));
-  if (idempMap[idempotencyKey]) {
+  if (idempotencyKey && idempMap[idempotencyKey]) {
     const existingId = idempMap[idempotencyKey];
     const receipts = lsGet<FeeReceipt>(RECEIPTS_KEY(schoolId));
     const existing = receipts.find(r => r.id === existingId);
@@ -119,18 +121,59 @@ async function collectFeesLocal(
   const { dues } = await getStudentDues(schoolId, input.student_id, input.academic_year_id);
   const pendingDues = dues.filter(d => d.status === "pending" || d.status === "partial");
 
-  // 4. Total amount
-  const totalPaise = input.payments.reduce((s, p) => s + p.amount_paise, 0);
-  if (totalPaise <= 0) throw new Error("Total payment amount must be positive");
+  // 4. Total amount (monetary received + optional advance credit application)
+  const monetaryTotalPaise = input.payments.reduce((s, p) => s + p.amount_paise, 0);
+  const applyCreditPaise = Math.max(0, Math.round(input.apply_advance_credit_paise || 0));
+  if (monetaryTotalPaise < 0 || applyCreditPaise < 0 || (monetaryTotalPaise === 0 && applyCreditPaise <= 0)) {
+    throw new Error("Total payment amount must be positive");
+  }
+
+  // Verify & lock credits if applying advance credit locally
+  const localCredits = lsGet<FeeCredit>(CREDITS_KEY(schoolId));
+  if (applyCreditPaise > 0) {
+    const availableCredit = localCredits
+      .filter(
+        (c) =>
+          c.student_id === input.student_id &&
+          (!input.academic_year_id || c.academic_year_id === input.academic_year_id) &&
+          c.remaining_paise > 0
+      )
+      .reduce((s, c) => s + c.remaining_paise, 0);
+    if (applyCreditPaise > availableCredit) {
+      throw new Error(`Requested advance credit (${applyCreditPaise}) exceeds available balance (${availableCredit})`);
+    }
+  }
 
   // 5. Allocation
   const { settings } = await getFeeSettings(schoolId);
+  if (monetaryTotalPaise + applyCreditPaise > 0 && applyCreditPaise > 0) {
+    let remToDeduct = applyCreditPaise;
+    for (const c of localCredits) {
+      if (
+        remToDeduct <= 0 ||
+        c.student_id !== input.student_id ||
+        (input.academic_year_id && c.academic_year_id !== input.academic_year_id) ||
+        c.remaining_paise <= 0
+      ) {
+        continue;
+      }
+      const deduct = Math.min(c.remaining_paise, remToDeduct);
+      c.remaining_paise -= deduct;
+      remToDeduct -= deduct;
+    }
+    lsSet(CREDITS_KEY(schoolId), localCredits);
+  }
+
   const allocationResult = computeAllocation(
     pendingDues,
-    totalPaise,
+    monetaryTotalPaise + applyCreditPaise,
     settings.allocation_mode,
     input.selected_due_ids,
   );
+  if (allocationResult.advance_paise > 0 && settings.allow_advance === false) {
+    throw new Error("Advance payments are disabled by school fee settings");
+  }
+  const totalPaise = monetaryTotalPaise;
 
   // 6. Receipt number
   const years = typeof localStorage !== "undefined"
@@ -189,6 +232,8 @@ async function collectFeesLocal(
   const itemRows: FeeReceiptItem[] = [];
   const allDues = lsGet<StudentDue>(DUES_KEY(schoolId));
   const ledger = lsGet<FeeLedgerEntry>(LEDGER_KEY(schoolId));
+  let cashRem = totalPaise;
+  let creditRem = applyCreditPaise;
 
   for (const line of allocationResult.lines) {
     if (line.allocated_paise <= 0) continue;
@@ -216,20 +261,55 @@ async function collectFeesLocal(
       };
     }
 
-    // Ledger row
-    ledger.push({
-      id: uuid(),
-      school_id: schoolId,
-      student_id: input.student_id,
-      academic_year_id: input.academic_year_id,
-      due_id: line.due_id,
-      receipt_id: receiptId,
-      entry_type: "payment",
-      amount_paise: -line.allocated_paise,
-      note: `Payment via ${receiptNo}`,
-      created_by: actorId ?? null,
-      created_at: now(),
-    });
+    const cashPart = Math.min(line.allocated_paise, cashRem);
+    cashRem -= cashPart;
+    const creditPart = Math.min(line.allocated_paise - cashPart, creditRem);
+    creditRem -= creditPart;
+
+    if (cashPart > 0) {
+      ledger.push({
+        id: uuid(),
+        school_id: schoolId,
+        student_id: input.student_id,
+        academic_year_id: input.academic_year_id,
+        due_id: line.due_id,
+        receipt_id: receiptId,
+        entry_type: "payment",
+        amount_paise: -cashPart,
+        note: `Payment via ${receiptNo}`,
+        created_by: actorId ?? null,
+        created_at: now(),
+      });
+    }
+
+    if (creditPart > 0) {
+      ledger.push({
+        id: uuid(),
+        school_id: schoolId,
+        student_id: input.student_id,
+        academic_year_id: input.academic_year_id,
+        due_id: null,
+        receipt_id: receiptId,
+        entry_type: "adjustment",
+        amount_paise: creditPart,
+        note: `Advance credit applied via ${receiptNo}`,
+        created_by: actorId ?? null,
+        created_at: now(),
+      });
+      ledger.push({
+        id: uuid(),
+        school_id: schoolId,
+        student_id: input.student_id,
+        academic_year_id: input.academic_year_id,
+        due_id: line.due_id,
+        receipt_id: receiptId,
+        entry_type: "adjustment",
+        amount_paise: -creditPart,
+        note: `Settled from advance credit via ${receiptNo}`,
+        created_by: actorId ?? null,
+        created_at: now(),
+      });
+    }
   }
 
   lsSet(ITEMS_KEY(schoolId), [...lsGet<FeeReceiptItem>(ITEMS_KEY(schoolId)), ...itemRows]);
@@ -266,10 +346,12 @@ async function collectFeesLocal(
   }
 
   lsSet(LEDGER_KEY(schoolId), ledger);
+  syncLocalStudentPreviousYearCache(schoolId, input.student_id);
 
   // 11. Idempotency map
   idempMap[idempotencyKey] = receiptId;
   lsSetMap(IDEMPOTENCY_KEY(schoolId), idempMap);
+  invalidateStudentFeeLedgerCache(schoolId, input.student_id);
 
   return {
     receipt_id: receiptId,
@@ -290,7 +372,10 @@ export async function collectFees(
   actorId?: string,
 ): Promise<CollectResult> {
   if (!schoolId || !input.student_id) throw new Error("schoolId and student_id required");
-  if (!input.payments || input.payments.length === 0) throw new Error("At least one payment line required");
+  const applyCreditPaise = Math.max(0, Math.round(input.apply_advance_credit_paise || 0));
+  if ((!input.payments || input.payments.length === 0) && applyCreditPaise <= 0) {
+    throw new Error("At least one payment line required");
+  }
 
   if (isSupabaseConfigured) {
     try {
@@ -327,9 +412,12 @@ export async function collectFees(
       const { settings } = await getFeeSettings(schoolId);
 
       const allocationResult = computeAllocation(
-        pendingDues, totalPaise,
+        pendingDues, totalPaise + applyCreditPaise,
         settings.allocation_mode, input.selected_due_ids,
       );
+      if (allocationResult.advance_paise > 0 && settings.allow_advance === false) {
+        throw new Error("Advance payments are disabled by school fee settings");
+      }
 
       const { data: yearData } = await supabase
         .from("academic_years")
@@ -338,6 +426,10 @@ export async function collectFees(
         .maybeSingle();
       const yearLabel = yearData?.label ?? "2026-27";
       const prefix = settings.receipt_prefix ?? "MZ";
+      const rpcPayments: Array<Record<string, any>> = [...input.payments];
+      if (applyCreditPaise > 0) {
+        rpcPayments.push({ mode: "advance_credit", amount_paise: applyCreditPaise });
+      }
 
       const { data, error } = await supabase.rpc("collect_fees", {
         p_school_id: schoolId,
@@ -356,10 +448,11 @@ export async function collectFees(
           due_id: l.due_id,
           amount_paise: l.allocated_paise,
         })),
-        p_payments: input.payments,
+        p_payments: rpcPayments,
         p_advance_paise: allocationResult.advance_paise,
       });
       if (error) throw error;
+      invalidateStudentFeeLedgerCache(schoolId, input.student_id);
       const result = data as { receipt_id: string; receipt_no: string; idempotent: boolean; total_paise?: number };
       return {
         receipt_id: result.receipt_id,
@@ -367,7 +460,7 @@ export async function collectFees(
         idempotent: result.idempotent,
         lines: allocationResult.lines,
         advance_paise: allocationResult.advance_paise,
-        total_paise: result.total_paise || totalPaise,
+        total_paise: result.total_paise ?? totalPaise,
       };
     } catch (e: any) { throw new Error(e.message); }
   }
@@ -398,6 +491,7 @@ export async function cancelReceipt(
       p_actor_id: actorId ?? null,
     });
     if (error) throw new Error(error.message);
+    invalidateStudentFeeLedgerCache(schoolId);
     const r = data as { cancelled: boolean; receipt_no: string };
     return { ...r, reversed_lines: 0 };
   }
@@ -472,6 +566,45 @@ export async function cancelReceipt(
       }
     }
   }
+
+  // Restore any advance credits consumed by this receipt
+  const appliedCreditSum = ledger
+    .filter(
+      (l) =>
+        l.receipt_id === receiptId &&
+        l.due_id === null &&
+        l.entry_type === "adjustment" &&
+        l.amount_paise > 0
+    )
+    .reduce((s, l) => s + l.amount_paise, 0);
+
+  if (appliedCreditSum > 0) {
+    credits.push({
+      id: uuid(),
+      school_id: schoolId,
+      student_id: receipt.student_id,
+      academic_year_id: receipt.academic_year_id,
+      amount_paise: appliedCreditSum,
+      remaining_paise: appliedCreditSum,
+      source_receipt_id: receiptId,
+      created_at: now(),
+    });
+    creditsUpdated = true;
+    ledger.push({
+      id: uuid(),
+      school_id: schoolId,
+      student_id: receipt.student_id,
+      academic_year_id: receipt.academic_year_id,
+      due_id: null,
+      receipt_id: receiptId,
+      entry_type: "adjustment",
+      amount_paise: -appliedCreditSum,
+      note: `Restored advance credit from cancelled ${receipt.receipt_no}`,
+      created_by: actorId ?? null,
+      created_at: now(),
+    });
+  }
+
   if (creditsUpdated) {
     lsSet(CREDITS_KEY(schoolId), credits);
   }
@@ -502,6 +635,8 @@ export async function cancelReceipt(
   lsSet(RECEIPTS_KEY(schoolId), receipts);
   lsSet(DUES_KEY(schoolId), allDues);
   lsSet(LEDGER_KEY(schoolId), ledger);
+  syncLocalStudentPreviousYearCache(schoolId, receipt.student_id);
+  invalidateStudentFeeLedgerCache(schoolId, receipt.student_id);
 
   return { cancelled: true, receipt_no: receipt.receipt_no, reversed_lines: items.length };
 }

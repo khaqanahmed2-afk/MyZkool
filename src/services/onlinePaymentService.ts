@@ -140,7 +140,7 @@ export async function generateParentPayLink(
     if (school?.subdomain) subdomain = school.subdomain;
   }
 
-  const payUrl = `https://${subdomain}.myzkool.com/pay/${token}`;
+  const payUrl = `https://${subdomain}.myzkool.in/pay/${token}`;
 
   // Log notification to outbox
   const outbox = lsGet<any>(`myzkool_fee_outbox_${schoolId}`);

@@ -106,7 +106,7 @@ function SchoolDropdownMenu({
               <div className="min-w-0 flex-1">
                 <p className="font-semibold truncate text-[#141A2E]">{s.name}</p>
                 <p className="text-[10px] text-slate-400 truncate">
-                  {s.city ? `${s.city}, ${s.state}` : s.subdomain ? `${s.subdomain}.myzkool.com` : "Campus"}
+                  {s.city ? `${s.city}, ${s.state}` : s.subdomain ? `${s.subdomain}.myzkool.in` : "Campus"}
                 </p>
               </div>
 

@@ -13,6 +13,7 @@
  */
 
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
+import { getTodayIST } from "./feeCalculationService";
 import type { ChequeItem } from "../types/feeOperations";
 import type { FeeReceipt, FeePayment, FeeReceiptItem } from "../types/collection";
 import type { StudentDue, FeeLedgerEntry } from "../types/fees";
@@ -33,6 +34,64 @@ export async function getCheques(
   schoolId: string,
   statusFilter?: "received" | "deposited" | "cleared" | "bounced"
 ): Promise<ChequeItem[]> {
+  if (isSupabaseConfigured) {
+    const { data, error } = await supabase
+      .from("fee_payments")
+      .select(`
+        id,
+        receipt_id,
+        mode,
+        amount_paise,
+        reference_no,
+        bank_name,
+        instrument_no,
+        instrument_date,
+        cheque_status,
+        created_at,
+        receipt:fee_receipts!fee_payments_receipt_id_fkey (
+          id,
+          receipt_no,
+          student_id,
+          status,
+          student:students!fee_receipts_student_id_fkey (
+            id,
+            first_name,
+            last_name,
+            admission_no
+          )
+        )
+      `)
+      .eq("school_id", schoolId)
+      .eq("mode", "cheque")
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      throw new Error(error.message || "Failed to load cheque register from database.");
+    }
+
+    const cheques: ChequeItem[] = (data || []).map((p: any) => {
+      const r = p.receipt;
+      const s = r?.student;
+      const chequeStatus = p.cheque_status || (r?.status === "bounced" ? "bounced" : "received");
+      return {
+        id: p.id,
+        payment_id: p.id,
+        receipt_id: p.receipt_id,
+        receipt_no: r?.receipt_no || "—",
+        student_id: r?.student_id || "",
+        student_name: s ? `${s.first_name || ""} ${s.last_name || ""}`.trim() : "Student",
+        admission_no: s?.admission_no || "—",
+        amount_paise: Number(p.amount_paise) || 0,
+        bank_name: p.bank_name || "Bank",
+        cheque_no: p.instrument_no || p.reference_no || "—",
+        cheque_date: p.instrument_date || (p.created_at ? p.created_at.split("T")[0] : getTodayIST()),
+        status: chequeStatus as any,
+      };
+    });
+
+    return statusFilter ? cheques.filter(c => c.status === statusFilter) : cheques;
+  }
+
   const payments = lsGet<FeePayment>(`myzkool_fee_payments_${schoolId}`).filter(p => p.mode === "cheque");
   const receipts = lsGet<FeeReceipt>(`myzkool_fee_receipts_${schoolId}`);
   const students = lsGet<any>(`myzkool_students_${schoolId}`);
@@ -72,8 +131,22 @@ export async function updateChequeStatus(
   schoolId: string,
   paymentId: string,
   newStatus: "deposited" | "cleared",
-  actorId?: string
+  _actorId?: string
 ): Promise<{ success: boolean; error?: string }> {
+  if (isSupabaseConfigured) {
+    const { data, error } = await supabase
+      .from("fee_payments")
+      .update({ cheque_status: newStatus })
+      .eq("id", paymentId)
+      .eq("school_id", schoolId)
+      .select("id")
+      .maybeSingle();
+
+    if (error) return { success: false, error: error.message || "Failed to update cheque status." };
+    if (!data) return { success: false, error: "Cheque payment record not found." };
+    return { success: true };
+  }
+
   const payments = lsGet<FeePayment>(`myzkool_fee_payments_${schoolId}`);
   const payment = payments.find(p => p.id === paymentId);
   if (!payment) return { success: false, error: "Cheque payment record not found" };
@@ -99,6 +172,133 @@ export async function bounceCheque(
   },
   actorId?: string
 ): Promise<{ success: boolean; error?: string }> {
+  if (isSupabaseConfigured) {
+    const { data: payment, error: payErr } = await supabase
+      .from("fee_payments")
+      .select("id, receipt_id, amount_paise, instrument_no, reference_no")
+      .eq("id", paymentId)
+      .eq("school_id", schoolId)
+      .maybeSingle();
+
+    if (payErr || !payment) return { success: false, error: payErr?.message || "Cheque payment record not found." };
+
+    const { data: receipt, error: recErr } = await supabase
+      .from("fee_receipts")
+      .select("id, student_id, academic_year_id, status")
+      .eq("id", payment.receipt_id)
+      .eq("school_id", schoolId)
+      .maybeSingle();
+
+    if (recErr || !receipt) return { success: false, error: recErr?.message || "Associated receipt not found." };
+
+    const { error: upPayErr } = await supabase
+      .from("fee_payments")
+      .update({ cheque_status: "bounced" })
+      .eq("id", payment.id)
+      .eq("school_id", schoolId);
+    if (upPayErr) return { success: false, error: upPayErr.message };
+
+    const { error: upRecErr } = await supabase
+      .from("fee_receipts")
+      .update({
+        status: "bounced",
+        cancel_reason: `Cheque bounced: ${input.bounce_reason}`,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", receipt.id)
+      .eq("school_id", schoolId);
+    if (upRecErr) return { success: false, error: upRecErr.message };
+
+    const { data: items } = await supabase
+      .from("fee_receipt_items")
+      .select("due_id, amount_paise")
+      .eq("receipt_id", receipt.id)
+      .eq("school_id", schoolId);
+
+    for (const item of items || []) {
+      const { data: due } = await supabase
+        .from("student_dues")
+        .select("id, paid_paise, net_paise")
+        .eq("id", item.due_id)
+        .eq("school_id", schoolId)
+        .maybeSingle();
+      if (due) {
+        const newPaid = Math.max(0, Number(due.paid_paise) - Number(item.amount_paise));
+        const newBalance = Math.max(0, Number(due.net_paise) - newPaid);
+        await supabase
+          .from("student_dues")
+          .update({
+            paid_paise: newPaid,
+            balance_paise: newBalance,
+            status: newPaid === 0 ? "pending" : "partial",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", due.id)
+          .eq("school_id", schoolId);
+      }
+    }
+
+    await supabase.from("fee_ledger").insert({
+      id: crypto.randomUUID(),
+      school_id: schoolId,
+      student_id: receipt.student_id,
+      academic_year_id: receipt.academic_year_id,
+      entry_type: "reversal",
+      amount_paise: payment.amount_paise,
+      receipt_id: receipt.id,
+      due_id: null,
+      note: `Cheque #${payment.instrument_no || payment.reference_no || "—"} BOUNCED: ${input.bounce_reason}`,
+      created_by: actorId || null,
+      created_at: new Date().toISOString(),
+    });
+
+    if (input.bounce_charge_paise && input.bounce_charge_paise > 0) {
+      const { data: heads } = await supabase
+        .from("fee_heads")
+        .select("id, code")
+        .eq("school_id", schoolId)
+        .order("display_order", { ascending: true });
+      const fineHead = (heads || []).find((h: any) => h.code === "LATE_FEE" || h.code === "FINE") || heads?.[0];
+      if (fineHead) {
+        const bounceDueId = crypto.randomUUID();
+        const dueDate = getTodayIST();
+        await supabase.from("student_dues").insert({
+          id: bounceDueId,
+          school_id: schoolId,
+          student_id: receipt.student_id,
+          academic_year_id: receipt.academic_year_id,
+          fee_head_id: fineHead.id,
+          term_id: null,
+          source: "manual",
+          description: `Cheque bounce charge (Chq #${payment.instrument_no || payment.reference_no || "—"})`,
+          gross_paise: input.bounce_charge_paise,
+          concession_paise: 0,
+          net_paise: input.bounce_charge_paise,
+          paid_paise: 0,
+          balance_paise: input.bounce_charge_paise,
+          due_date: dueDate,
+          status: "pending",
+          created_by: actorId || null,
+        });
+        await supabase.from("fee_ledger").insert({
+          id: crypto.randomUUID(),
+          school_id: schoolId,
+          student_id: receipt.student_id,
+          academic_year_id: receipt.academic_year_id,
+          entry_type: "due_created",
+          amount_paise: input.bounce_charge_paise,
+          receipt_id: null,
+          due_id: bounceDueId,
+          note: "Cheque bounce penalty assessed",
+          created_by: actorId || null,
+          created_at: new Date().toISOString(),
+        });
+      }
+    }
+
+    return { success: true };
+  }
+
   const payments = lsGet<FeePayment>(`myzkool_fee_payments_${schoolId}`);
   const payment = payments.find(p => p.id === paymentId);
   if (!payment) return { success: false, error: "Cheque payment record not found" };

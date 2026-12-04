@@ -59,11 +59,16 @@ export interface CollectionSummaryMetrics {
   todayCount: number;
   thisMonthPaise: number;
   thisMonthCount: number;
+  periodPaise?: number;
+  periodCount?: number;
   onlinePaise: number;
   onlineCount: number;
   cashPaise: number;
   cashCount: number;
+  chequePaise?: number;
+  chequeCount?: number;
   cancelledCount?: number;
+  cancelledPaise?: number;
   totalAuditedCount?: number;
 }
 
@@ -108,6 +113,8 @@ export interface OutstandingInvoiceItem {
   due_ids: string[];
   status: "pending" | "partial" | "overdue";
   is_overdue: boolean;
+  is_previous_year_balance?: boolean;
+  source_academic_year_label?: string;
   particulars: string[];
   items?: Array<{
     due_id?: string;
@@ -239,6 +246,11 @@ export async function getCollectionsViewData(
     onlineCount: 0,
     cashPaise: 0,
     cashCount: 0,
+    chequePaise: 0,
+    chequeCount: 0,
+    cancelledCount: 0,
+    cancelledPaise: 0,
+    totalAuditedCount: 0,
   };
 
   let classesList: Array<{ id: string; name: string }> = [];
@@ -275,191 +287,273 @@ export async function getCollectionsViewData(
 
   const validSchoolId = cleanUUID(schoolId);
 
-  if (isSupabaseConfigured && validSchoolId) {
-    try {
-      // 1. Fetch real summary from PostgreSQL RPC
-      const summaryRpcPromise = supabase.rpc("get_fee_collections_summary", {
-        p_school_id: validSchoolId,
-        p_academic_year_id: cleanUUID(academicYearId),
-        p_start_date: periodStartDate,
-        p_end_date: periodEndDate,
-      });
+  if (isSupabaseConfigured) {
+    if (!validSchoolId) {
+      throw new Error("Invalid school identifier for fee collections.");
+    }
 
-      // 2. Fetch classes and academic years
-      const classesPromise = supabase
-        .from("classes")
-        .select("id, name")
-        .eq("school_id", schoolId)
-        .order("name");
+    const cleanAyId = cleanUUID(academicYearId);
+    const summaryRpcPromise = supabase.rpc("get_fee_collections_summary", {
+      p_school_id: validSchoolId,
+      p_academic_year_id: cleanAyId,
+      p_start_date: periodStartDate,
+      p_end_date: periodEndDate,
+    });
 
-      const yearsPromise = supabase
-        .from("academic_years")
-        .select("id, label, is_current")
-        .eq("school_id", schoolId)
-        .order("start_year", { ascending: false });
+    const classesPromise = supabase
+      .from("classes")
+      .select("id, name")
+      .eq("school_id", validSchoolId)
+      .order("sort_order", { ascending: true })
+      .order("name", { ascending: true });
 
-      // 3. Fetch collectors profiles
-      const profilesPromise = supabase
-        .from("profiles")
-        .select("auth_id, full_name")
-        .eq("school_id", schoolId);
+    const yearsPromise = supabase
+      .from("academic_years")
+      .select("id, label, is_current")
+      .eq("school_id", validSchoolId)
+      .order("start_date", { ascending: false });
 
-      // 4. Fetch fee receipts with embedded relations
-      const receiptsPromise = supabase
-        .from("fee_receipts")
-        .select(`
+    const profilesPromise = supabase
+      .from("profiles")
+      .select("auth_id, full_name")
+      .eq("school_id", validSchoolId);
+
+    let receiptsQuery = supabase
+      .from("fee_receipts")
+      .select(`
+        id,
+        receipt_no,
+        receipt_date,
+        total_paise,
+        status,
+        source,
+        remarks,
+        collected_by,
+        created_at,
+        student_id,
+        academic_year_id,
+        student:students!fee_receipts_student_id_fkey (
           id,
-          receipt_no,
-          receipt_date,
-          total_paise,
-          status,
-          source,
-          remarks,
-          collected_by,
-          created_at,
-          student_id,
-          academic_year_id,
-          student:students!fee_receipts_student_id_fkey (
-            id,
-            first_name,
-            last_name,
-            admission_no,
-            student_enrollments!student_enrollments_student_id_fkey (
-              class_id,
-              section_id,
-              status,
-              class:classes!student_enrollments_class_id_fkey(name),
-              section:sections(name)
-            )
-          ),
-          payments:fee_payments!fee_payments_receipt_id_fkey (
-            id,
-            mode,
-            amount_paise,
-            reference_no,
-            bank_name,
-            cheque_status
-          ),
-          items:fee_receipt_items!fee_receipt_items_receipt_id_fkey (
-            id,
-            due_id,
-            amount_paise,
-            due:student_dues!fee_receipt_items_due_id_fkey (
-              id,
-              term_id,
-              due_date,
-              term:fee_terms!student_dues_term_id_fkey(name)
-            )
+          first_name,
+          last_name,
+          admission_no,
+          admission_class_id,
+          admission_class:classes!students_admission_class_id_fkey(name),
+          student_enrollments!student_enrollments_student_id_fkey (
+            class_id,
+            section_id,
+            status,
+            created_at,
+            class:classes!student_enrollments_class_id_fkey(name),
+            section:sections(name)
           )
-        `)
-        .eq("school_id", schoolId)
-        .order("created_at", { ascending: false });
+        ),
+        payments:fee_payments!fee_payments_receipt_id_fkey (
+          id,
+          mode,
+          amount_paise,
+          reference_no,
+          bank_name,
+          cheque_status
+        ),
+        items:fee_receipt_items!fee_receipt_items_receipt_id_fkey (
+          id,
+          due_id,
+          amount_paise,
+          due:student_dues!fee_receipt_items_due_id_fkey (
+            id,
+            invoice_no,
+            term_id,
+            due_date,
+            term:fee_terms!student_dues_term_id_fkey(name)
+          )
+        )
+      `)
+      .eq("school_id", validSchoolId)
+      .order("created_at", { ascending: false });
 
-      const [summaryRes, classesRes, yearsRes, profilesRes, receiptsRes] = await Promise.all([
-        summaryRpcPromise,
-        classesPromise,
-        yearsPromise,
-        profilesPromise,
-        receiptsPromise,
-      ]);
+    if (cleanAyId) {
+      receiptsQuery = receiptsQuery.eq("academic_year_id", cleanAyId);
+    }
 
-      if (summaryRes.data) {
-        summary = summaryRes.data as CollectionSummaryMetrics;
+    const [summaryRes, classesRes, yearsRes, profilesRes, receiptsRes] = await Promise.all([
+      summaryRpcPromise,
+      classesPromise,
+      yearsPromise,
+      profilesPromise,
+      receiptsQuery,
+    ]);
+
+    if (receiptsRes.error) {
+      throw new Error(receiptsRes.error.message || "Failed to load fee collections from Supabase.");
+    }
+
+    if (summaryRes.data) {
+      summary = summaryRes.data as CollectionSummaryMetrics;
+    }
+
+    classesList = (classesRes.data || []) as Array<{ id: string; name: string }>;
+    yearsList = (yearsRes.data || []) as Array<{ id: string; label: string; is_current: boolean }>;
+
+    const profileMap = new Map<string, string>();
+    (profilesRes.data || []).forEach((p: any) => {
+      if (p.auth_id && p.full_name) profileMap.set(p.auth_id, p.full_name);
+    });
+
+    const rawReceipts = (receiptsRes.data || []) as any[];
+
+    for (const r of rawReceipts) {
+      const student = r.student;
+      const studentName = student
+        ? `${student.first_name || ""} ${student.last_name || ""}`.trim() || "Student"
+        : "Student";
+      const admissionNo = student?.admission_no || "—";
+
+      const enrollments = [...(student?.student_enrollments || [])].sort(
+        (a: any, b: any) => (b.created_at || "").localeCompare(a.created_at || "")
+      );
+      const activeEnroll =
+        enrollments.find((e: any) => e.status === "active" || e.status === "enrolled") || enrollments[0];
+      const className = activeEnroll?.class?.name || student?.admission_class?.name || "—";
+      const sectionName = activeEnroll?.section?.name || "";
+      const classIdVal = activeEnroll?.class_id || student?.admission_class_id || undefined;
+      const sectionIdVal = activeEnroll?.section_id || undefined;
+
+      const linkedPayments = r.payments || [];
+      const primaryPayment = linkedPayments[0];
+      const paymentMode: PaymentMode = (primaryPayment?.mode as PaymentMode) || (r.source === "online" ? "online" : "cash");
+
+      const invoiceSet = new Set<string>();
+      const rItems = r.items || [];
+      for (const item of rItems) {
+        if (item.due?.invoice_no) {
+          invoiceSet.add(item.due.invoice_no);
+        } else if (item.due?.term?.name) {
+          invoiceSet.add(item.due.term.name);
+        } else if (item.due?.due_date) {
+          const d = new Date(item.due.due_date);
+          if (!isNaN(d.getTime())) {
+            invoiceSet.add(d.toLocaleDateString("en-IN", { month: "short", year: "numeric" }));
+          }
+        }
       }
 
-      classesList = (classesRes.data || []) as Array<{ id: string; name: string }>;
-      yearsList = (yearsRes.data || []) as Array<{ id: string; label: string; is_current: boolean }>;
+      let displayStatus: "received" | "successful" | "pending" | "failed" | "cancelled" | "refunded" | "reversed" = "successful";
+      if (r.status === "cancelled") {
+        displayStatus = "cancelled";
+      } else if (r.status === "bounced" || primaryPayment?.cheque_status === "bounced") {
+        displayStatus = "failed";
+      } else if (primaryPayment?.cheque_status === "deposited" || primaryPayment?.status === "pending") {
+        displayStatus = "pending";
+      } else {
+        displayStatus = "successful";
+      }
 
-      const profileMap = new Map<string, string>();
-      (profilesRes.data || []).forEach((p: any) => {
-        if (p.auth_id && p.full_name) profileMap.set(p.auth_id, p.full_name);
+      const collectorName = (r.collected_by && profileMap.get(r.collected_by)) || "School Office";
+
+      allEnriched.push({
+        id: r.id,
+        receipt_id: r.id,
+        receipt_no: r.receipt_no,
+        receipt_date: r.receipt_date,
+        created_at: r.created_at,
+        formatted_date_time: formatTransactionDateTime(r.created_at),
+        student_id: r.student_id,
+        student_name: studentName,
+        admission_no: admissionNo,
+        initials: getInitials(studentName),
+        class_id: classIdVal,
+        class_name: className,
+        section_id: sectionIdVal,
+        section_name: sectionName,
+        invoice_numbers: Array.from(invoiceSet),
+        amount_paise: r.total_paise || 0,
+        formatted_amount: formatPaise(r.total_paise || 0),
+        payment_method: paymentMode,
+        status: displayStatus,
+        academic_year_id: r.academic_year_id || undefined,
+        reference_no: primaryPayment?.reference_no || undefined,
+        collected_by_name: collectorName,
+        remarks: r.remarks || undefined,
       });
+    }
 
-      const rawReceipts = (receiptsRes.data || []) as any[];
+    // Reconcile summary when pre-migration RPC ignores AY/full-date scope (returns 0 while active receipts exist)
+    const needsSummaryBackfill =
+      summary.periodPaise === undefined ||
+      (!periodStartDate && !periodEndDate && summary.cashPaise === 0 && summary.onlinePaise === 0 && allEnriched.some((t) => t.status === "successful"));
 
-      // Transform raw database records to EnrichedTransaction
+    if (needsSummaryBackfill) {
+      let periodPaise = 0;
+      let periodCount = 0;
+      let onlinePaise = 0;
+      let onlineCount = 0;
+      let cashPaise = 0;
+      let cashCount = 0;
+      let chequePaise = 0;
+      let chequeCount = 0;
+      let cancelledCount = 0;
+      let cancelledPaise = 0;
+
       for (const r of rawReceipts) {
-        const student = r.student;
-        const studentName = student
-          ? `${student.first_name || ""} ${student.last_name || ""}`.trim() || "Student"
-          : "Student";
-        const admissionNo = student?.admission_no || "—";
+        const inRange =
+          (!periodStartDate || r.receipt_date >= periodStartDate) &&
+          (!periodEndDate || r.receipt_date <= periodEndDate);
+        if (!inRange) continue;
 
-        // Resolve active enrollment
-        const enrollments = student?.student_enrollments || [];
-        const activeEnroll = enrollments.find((e: any) => e.status !== "inactive") || enrollments[0];
-        const className = activeEnroll?.class?.name || "—";
-        const sectionName = activeEnroll?.section?.name || "";
-        const classIdVal = activeEnroll?.class_id || undefined;
-        const sectionIdVal = activeEnroll?.section_id || undefined;
+        if (r.status === "cancelled") {
+          cancelledCount++;
+          cancelledPaise += Number(r.total_paise) || 0;
+          continue;
+        }
+        if (r.status !== "active") continue;
 
-        // Payment details
-        const linkedPayments = r.payments || [];
-        const primaryPayment = linkedPayments[0];
-        const paymentMode: PaymentMode = (primaryPayment?.mode as PaymentMode) || (r.source === "online" ? "online" : "cash");
+        periodPaise += Number(r.total_paise) || 0;
+        periodCount++;
 
-        // Format linked invoice numbers / terms
-        const invoiceSet = new Set<string>();
-        const rItems = r.items || [];
-        for (const item of rItems) {
-          const termName = item.due?.term?.name;
-          if (termName) {
-            invoiceSet.add(termName);
-          } else if (item.due?.due_date) {
-            const d = new Date(item.due.due_date);
-            if (!isNaN(d.getTime())) {
-              invoiceSet.add(d.toLocaleDateString("en-IN", { month: "short", year: "numeric" }));
+        const pmts = r.payments && r.payments.length > 0 ? r.payments : [{ mode: r.source || "cash", amount_paise: r.total_paise }];
+        let countedOnline = false;
+        let countedCash = false;
+        let countedCheque = false;
+        for (const p of pmts) {
+          const amt = Number(p.amount_paise) || 0;
+          const m = (p.mode || "cash").toLowerCase();
+          if (["upi", "bank_transfer", "online", "card"].includes(m)) {
+            onlinePaise += amt;
+            if (!countedOnline) {
+              onlineCount++;
+              countedOnline = true;
+            }
+          } else if (m === "cash") {
+            cashPaise += amt;
+            if (!countedCash) {
+              cashCount++;
+              countedCash = true;
+            }
+          } else if (m === "cheque") {
+            chequePaise += amt;
+            if (!countedCheque) {
+              chequeCount++;
+              countedCheque = true;
             }
           }
         }
-
-        if (invoiceSet.size === 0) {
-          const seqMatch = r.receipt_no ? r.receipt_no.replace(/[^0-9]/g, "").slice(-3) : "001";
-          invoiceSet.add(`INV-2026-${seqMatch.padStart(3, "0")}`);
-        }
-
-        // Determine status according to consistent payment lifecycle
-        let displayStatus: "received" | "successful" | "pending" | "failed" | "cancelled" | "refunded" | "reversed" = "successful";
-        if (r.status === "cancelled") {
-          displayStatus = "cancelled";
-        } else if (r.status === "bounced" || primaryPayment?.cheque_status === "bounced") {
-          displayStatus = "failed";
-        } else if (primaryPayment?.cheque_status === "deposited" || primaryPayment?.status === "pending") {
-          displayStatus = "pending";
-        } else {
-          displayStatus = "successful";
-        }
-
-        const collectorName = (r.collected_by && profileMap.get(r.collected_by)) || "School Office";
-
-        allEnriched.push({
-          id: r.id,
-          receipt_id: r.id,
-          receipt_no: r.receipt_no,
-          receipt_date: r.receipt_date,
-          created_at: r.created_at,
-          formatted_date_time: formatTransactionDateTime(r.created_at),
-          student_id: r.student_id,
-          student_name: studentName,
-          admission_no: admissionNo,
-          initials: getInitials(studentName),
-          class_id: classIdVal,
-          class_name: className,
-          section_id: sectionIdVal,
-          section_name: sectionName,
-          invoice_numbers: Array.from(invoiceSet),
-          amount_paise: r.total_paise || 0,
-          formatted_amount: formatPaise(r.total_paise || 0),
-          payment_method: paymentMode,
-          status: displayStatus,
-          academic_year_id: r.academic_year_id || undefined,
-          reference_no: primaryPayment?.reference_no || undefined,
-          collected_by_name: collectorName,
-          remarks: r.remarks || undefined,
-        });
       }
-    } catch (dbErr) {
-      console.warn("Supabase collections fetch error:", dbErr);
+
+      summary = {
+        ...summary,
+        periodPaise,
+        periodCount,
+        onlinePaise,
+        onlineCount,
+        cashPaise,
+        cashCount,
+        chequePaise,
+        chequeCount,
+        cancelledCount,
+        cancelledPaise,
+        totalAuditedCount: periodCount + cancelledCount,
+      };
     }
   } else {
     // Offline / LocalStorage fallback
@@ -536,7 +630,10 @@ export async function getCollectionsViewData(
         class_name: cls?.name || "—",
         section_id: enr?.section_id,
         section_name: sec?.name || "",
-        invoice_numbers: [`INV-2026-${r.receipt_no.slice(-3)}`],
+        invoice_numbers: items
+          .filter((it) => it.receipt_id === r.id)
+          .map((it) => dues.find((d) => d.id === it.due_id)?.invoice_no || dues.find((d) => d.id === it.due_id)?.term_name || "")
+          .filter(Boolean),
         amount_paise: r.total_paise,
         formatted_amount: formatPaise(r.total_paise),
         payment_method: mode as PaymentMode,
@@ -548,14 +645,18 @@ export async function getCollectionsViewData(
     }
 
     // Compute summary locally
-    const effectiveStart = periodStartDate || `${currentMonthIST}-01`;
-    const effectiveEnd = periodEndDate || todayIST;
+    const isAllDates = dateRange === "all" && !periodStartDate && !periodEndDate;
+    const effectiveStart = isAllDates ? "0000-01-01" : (periodStartDate || `${currentMonthIST}-01`);
+    const effectiveEnd = isAllDates ? "9999-12-31" : (periodEndDate || todayIST);
+    let periodPaise = 0;
+    let periodCount = 0;
 
     allEnriched.forEach((tx) => {
+      const inPeriod = tx.receipt_date >= effectiveStart && tx.receipt_date <= effectiveEnd;
       if (tx.status === "cancelled") {
-        const inPeriod = tx.receipt_date >= effectiveStart && tx.receipt_date <= effectiveEnd;
         if (inPeriod) {
           summary.cancelledCount = (summary.cancelledCount || 0) + 1;
+          summary.cancelledPaise = (summary.cancelledPaise || 0) + tx.amount_paise;
         }
       }
       if (tx.status === "received" || tx.status === "successful") {
@@ -568,21 +669,26 @@ export async function getCollectionsViewData(
           summary.thisMonthCount += 1;
         }
 
-        // Cash and Online metrics for the selected reporting period (defaulting to current month)
-        const inPeriod = tx.receipt_date >= effectiveStart && tx.receipt_date <= effectiveEnd;
         if (inPeriod) {
+          periodPaise += tx.amount_paise;
+          periodCount += 1;
           if (["upi", "bank_transfer", "online", "card"].includes(tx.payment_method)) {
             summary.onlinePaise += tx.amount_paise;
             summary.onlineCount += 1;
           } else if (tx.payment_method === "cash") {
             summary.cashPaise += tx.amount_paise;
             summary.cashCount += 1;
+          } else if (tx.payment_method === "cheque") {
+            summary.chequePaise = (summary.chequePaise || 0) + tx.amount_paise;
+            summary.chequeCount = (summary.chequeCount || 0) + 1;
           }
         }
       }
     });
 
-    summary.totalAuditedCount = summary.thisMonthCount + (summary.cancelledCount || 0);
+    summary.periodPaise = periodPaise;
+    summary.periodCount = periodCount;
+    summary.totalAuditedCount = periodCount + (summary.cancelledCount || 0);
   }
 
   // 4. Apply Filters to Transactions
@@ -735,25 +841,15 @@ export async function getStudentOutstandingInvoices(
     throw new Error(error);
   }
 
-  let pendingDues = dues.filter((d) => d.status === "pending" || d.status === "partial");
-
-  // If filtered by specific year and none found, check if student has pending dues in other years
-  if (pendingDues.length === 0 && cleanYearId) {
-    const allYearsResult = await getStudentDues(schoolId, studentId);
-    if (!allYearsResult.error) {
-      const anyPending = allYearsResult.dues.filter((d) => d.status === "pending" || d.status === "partial");
-      if (anyPending.length > 0) {
-        pendingDues = anyPending;
-      }
-    }
-  }
+  const pendingDues = dues.filter((d) => d.status === "pending" || d.status === "partial");
 
   if (pendingDues.length === 0) return [];
 
-  // Group by term_id or general
+  // Group carry_forward (Previous Year Balance) dues separately from term / general dues
   const groupMap = new Map<string, StudentDue[]>();
   for (const due of pendingDues) {
-    const key = due.term_id || "general";
+    const key =
+      due.source === "carry_forward" ? `prev_year:${due.id}` : due.term_id || "general";
     const arr = groupMap.get(key) || [];
     arr.push(due);
     groupMap.set(key, arr);
@@ -763,11 +859,21 @@ export async function getStudentOutstandingInvoices(
   let seq = 1;
 
   for (const [termKey, list] of groupMap.entries()) {
+    const isPrevBal = list.every((d) => d.source === "carry_forward");
+    const firstDue = list[0] as any;
+    const srcYearLabel: string | undefined =
+      firstDue?.source_academic_year_label ||
+      (() => {
+        const desc = String(firstDue?.description || "");
+        const m = desc.match(/\(([^)]+)\)/);
+        return m && /\d{4}/.test(m[1]) ? m[1].split("→")[0].trim() : undefined;
+      })();
+
     const totalPaise = list.reduce((s, d) => s + (d.net_paise || 0), 0);
     const paidPaise = list.reduce((s, d) => s + (d.paid_paise || 0), 0);
     const balancePaise = list.reduce((s, d) => s + (d.balance_paise || 0), 0);
     const earliestDueDate = list.map((d) => d.due_date).filter(Boolean).sort()[0] || getTodayIST();
-    const isOverdue = new Date(earliestDueDate) < new Date(getTodayIST());
+    const isOverdue = isPrevBal || new Date(earliestDueDate) < new Date(getTodayIST());
 
     // Month / term display
     const dObj = new Date(earliestDueDate);
@@ -778,16 +884,26 @@ export async function getStudentOutstandingInvoices(
       ? earliestDueDate
       : dObj.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 
-    const termDisplayName = list[0]?.term_name || monthStr;
+    const prevLabel = srcYearLabel
+      ? `Previous Year Balance (${srcYearLabel})`
+      : "Previous Year Balance";
+    const termDisplayName = isPrevBal
+      ? prevLabel
+      : list[0]?.term_name || monthStr;
 
     // Fee particulars
-    const particulars = Array.from(
-      new Set(list.map((d) => d.fee_head_name || d.description || "Tuition Fee").filter(Boolean))
-    );
-    const lineItems = list.map((d) => ({
+    const particulars = isPrevBal
+      ? [prevLabel]
+      : Array.from(
+          new Set(list.map((d) => d.fee_head_name || d.description || "Tuition Fee").filter(Boolean))
+        );
+    const lineItems = list.map((d: any) => ({
       due_id: d.id,
       fee_head_id: d.fee_head_id,
-      name: d.fee_head_name || d.description || "Fee Item",
+      name:
+        d.source === "carry_forward"
+          ? prevLabel
+          : d.fee_head_name || d.description || "Fee Item",
       gross_paise: d.gross_paise || d.net_paise || 0,
       concession_paise: d.concession_paise || 0,
       net_paise: d.net_paise || 0,
@@ -800,8 +916,8 @@ export async function getStudentOutstandingInvoices(
     const existingInvNo = list.find((d) => d.invoice_no)?.invoice_no;
     result.push({
       id: termKey,
-      invoice_number: existingInvNo || `INV-2026-${String(seq).padStart(3, "0")}`,
-      term_id: termKey === "general" ? undefined : termKey,
+      invoice_number: existingInvNo || (isPrevBal ? `PYB-${seq}` : ""),
+      term_id: termKey === "general" || isPrevBal ? undefined : termKey,
       term_name: termDisplayName,
       billing_period: termDisplayName,
       due_date: formattedDueDate,
@@ -811,13 +927,55 @@ export async function getStudentOutstandingInvoices(
       due_ids: list.map((d) => d.id),
       status: isOverdue ? "overdue" : paidPaise > 0 ? "partial" : "pending",
       is_overdue: isOverdue,
+      is_previous_year_balance: isPrevBal,
+      source_academic_year_label: srcYearLabel,
       particulars,
       items: lineItems,
     });
     seq++;
   }
 
+  // Sort previous year balance items first (oldest-first collection priority)
+  result.sort((a, b) => {
+    const aPrev = a.is_previous_year_balance ? 0 : 1;
+    const bPrev = b.is_previous_year_balance ? 0 : 1;
+    if (aPrev !== bPrev) return aPrev - bPrev;
+    return 0;
+  });
+
   return result;
+}
+
+export async function getStudentAvailableAdvanceCredit(
+  schoolId: string,
+  studentId: string,
+  academicYearId?: string
+): Promise<number> {
+  if (!schoolId || !studentId) return 0;
+  const cleanYear = academicYearId && academicYearId !== "all" ? academicYearId : undefined;
+
+  if (isSupabaseConfigured) {
+    let q = supabase
+      .from("fee_credits")
+      .select("remaining_paise")
+      .eq("school_id", schoolId)
+      .eq("student_id", studentId)
+      .gt("remaining_paise", 0);
+    if (cleanYear) q = q.eq("academic_year_id", cleanYear);
+    const { data, error } = await q;
+    if (error) return 0;
+    return (data || []).reduce((s: number, c: any) => s + Number(c.remaining_paise || 0), 0);
+  }
+
+  const credits = lsGet<any>(`myzkool_fee_credits_${schoolId}`);
+  return credits
+    .filter(
+      (c) =>
+        c.student_id === studentId &&
+        (!cleanYear || !c.academic_year_id || c.academic_year_id === cleanYear) &&
+        Number(c.remaining_paise || 0) > 0
+    )
+    .reduce((s, c) => s + Number(c.remaining_paise || 0), 0);
 }
 
 /**

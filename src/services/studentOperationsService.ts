@@ -1534,23 +1534,41 @@ export async function getPromotionPreview(
   // Fetch active enrollments in fromYearId
   let enrollments: StudentEnrollment[] = [];
   let students: Student[] = [];
+  const classNameMap = new Map<string, { name: string; sort_order: number }>();
+  const sectionNameMap = new Map<string, string>();
 
   if (isSupabaseConfigured) {
-    const [enrRes, stdRes] = await Promise.all([
+    const [enrRes, stdRes, clsRes, secRes] = await Promise.all([
       supabase
         .from("student_enrollments")
         .select("*")
         .eq("school_id", schoolId)
         .eq("academic_year_id", fromYearId)
-        .eq("status", "active"),
+        .in("status", ["enrolled", "active"]),
       supabase.from("students").select("*").eq("school_id", schoolId).is("deleted_at", null),
+      supabase
+        .from("classes")
+        .select("id, name, sort_order")
+        .eq("school_id", schoolId)
+        .eq("academic_year_id", fromYearId),
+      supabase
+        .from("sections")
+        .select("id, name")
+        .eq("school_id", schoolId)
+        .eq("academic_year_id", fromYearId),
     ]);
     if (enrRes.data) enrollments = enrRes.data;
     if (stdRes.data) students = stdRes.data;
+    for (const c of clsRes.data || []) {
+      classNameMap.set(c.id, { name: c.name, sort_order: c.sort_order ?? 0 });
+    }
+    for (const s of secRes.data || []) {
+      sectionNameMap.set(s.id, s.name);
+    }
   } else if (typeof localStorage !== "undefined") {
     const rawE = localStorage.getItem(getStudentEnrollmentsCacheKey(schoolId));
     const allE: StudentEnrollment[] = rawE ? JSON.parse(rawE) : [];
-    enrollments = allE.filter((e) => e.academic_year_id === fromYearId && e.status === "active");
+    enrollments = allE.filter((e) => e.academic_year_id === fromYearId && (e.status === "active" || (e.status as string) === "enrolled"));
 
     const rawS = localStorage.getItem(getStudentsCacheKey(schoolId));
     const allS: Student[] = rawS ? JSON.parse(rawS) : [];
@@ -1560,11 +1578,19 @@ export async function getPromotionPreview(
   const studentMap = new Map<string, Student>();
   students.forEach((s) => studentMap.set(s.id, s));
 
-  // Determine distinct classes from enrollments
+  // Determine distinct classes sorted by classes.sort_order (or name fallback, never UUID digits)
   const classNames = Array.from(new Set(enrollments.map((e) => e.class_id))).sort((a, b) => {
-    const numA = parseInt(a.replace(/\D/g, "") || "0", 10);
-    const numB = parseInt(b.replace(/\D/g, "") || "0", 10);
-    return numA - numB;
+    const metaA = classNameMap.get(a);
+    const metaB = classNameMap.get(b);
+    if (metaA && metaB && metaA.sort_order !== metaB.sort_order) {
+      return metaA.sort_order - metaB.sort_order;
+    }
+    const labelA = metaA?.name || a;
+    const labelB = metaB?.name || b;
+    const numA = parseInt(labelA.replace(/\D/g, "") || "0", 10);
+    const numB = parseInt(labelB.replace(/\D/g, "") || "0", 10);
+    if (numA !== numB) return numA - numB;
+    return labelA.localeCompare(labelB);
   });
 
   // Build sequential class mapping (Class 1 -> Class 2, etc.)
@@ -1574,12 +1600,14 @@ export async function getPromotionPreview(
     const currentClass = classNames[i];
     const nextClass = i < classNames.length - 1 ? classNames[i + 1] : null;
     const count = enrollments.filter((e) => e.class_id === currentClass).length;
+    const curLabel = classNameMap.get(currentClass)?.name || currentClass;
+    const nextLabel = nextClass ? classNameMap.get(nextClass)?.name || nextClass : "Passed Out";
 
     classMappings.push({
       from_class_id: currentClass,
-      from_class_name: currentClass,
+      from_class_name: curLabel,
       to_class_id: nextClass,
-      to_class_name: nextClass ? nextClass : "Passed Out",
+      to_class_name: nextLabel,
       student_count: count,
     });
   }
@@ -1624,7 +1652,7 @@ export async function getPromotionPreview(
 
     if (defaultAction === "detain") {
       targetClassId = enr.class_id;
-      targetClassName = enr.class_id;
+      targetClassName = classNameMap.get(enr.class_id)?.name || enr.class_id;
       detainCount++;
     } else if (defaultAction === "leave") {
       targetClassId = null;
@@ -1649,9 +1677,9 @@ export async function getPromotionPreview(
       first_name: student.first_name,
       last_name: student.last_name,
       current_class_id: enr.class_id,
-      current_class_name: enr.class_id,
+      current_class_name: classNameMap.get(enr.class_id)?.name || enr.class_id,
       current_section_id: enr.section_id,
-      current_section_name: enr.section_id || undefined,
+      current_section_name: (enr.section_id && sectionNameMap.get(enr.section_id)) || enr.section_id || undefined,
       action: defaultAction,
       target_class_id: targetClassId,
       target_class_name: targetClassName,

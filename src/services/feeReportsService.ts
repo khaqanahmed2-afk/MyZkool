@@ -60,11 +60,16 @@ export interface FinancialSummaryCards {
   billed_trend_pct: number;
 
   total_collected_paise: number;
+  total_allocated_paid_paise?: number;
+  available_advance_credit_paise?: number;
   payments_received_count: number;
   collected_trend_pct: number;
 
   outstanding_dues_paise: number;
+  gross_outstanding_paise?: number;
+  overdue_paise?: number;
   invoices_pending_count: number;
+  pending_students_count?: number;
   outstanding_trend_pct: number;
 
   total_discounts_paise: number;
@@ -72,6 +77,7 @@ export interface FinancialSummaryCards {
   discounts_trend_pct: number;
 
   collection_rate_pct: number;
+  fee_settlement_rate_pct?: number;
   collection_rate_trend_pct: number;
 }
 
@@ -96,9 +102,13 @@ export interface PaymentMethodBreakdown {
 export interface ClassCollectionSummary {
   class_id: string;
   class_name: string;
+  gross_billed_paise?: number;
+  concession_paise?: number;
   total_billed_paise: number;
   collected_paise: number;
+  actual_collected_paise?: number;
   outstanding_paise: number;
+  overdue_paise?: number;
   collection_pct: number;
   students_with_dues_count: number;
   total_students_count: number;
@@ -149,7 +159,9 @@ export interface FeeReportsDashboardData {
   classSummaries: ClassCollectionSummary[];
   agingAnalysis: AgingBucketSummary[];
   topOutstandingStudents: TopOutstandingStudent[];
+  allOutstandingStudents?: TopOutstandingStudent[];
   recentTransactions: RecentTransactionRow[];
+  allFilteredTransactions?: RecentTransactionRow[];
   availableAcademicYears: Array<{ id: string; name: string; is_current: boolean }>;
   availableClasses: Array<{ id: string; name: string }>;
   availableSections: Array<{ id: string; name: string; class_id: string }>;
@@ -206,77 +218,84 @@ export async function getFeeReportsDashboardData(
   }
 
   // Demo seeding removed in Phase 2A
-  const today = new Date();
-  const todayStr = today.toISOString().split("T")[0];
+  const todayStr = getTodayIST();
 
-  // 1. Fetch raw data from Supabase or localStorage fallback
+  // 1. Fetch raw data from Supabase or offline test store
   let dues: StudentDue[] = [];
   let receipts: FeeReceipt[] = [];
   let payments: FeePayment[] = [];
+  let receiptItems: Array<{ receipt_id: string; due_id: string }> = [];
   let students: any[] = [];
+  let enrollments: any[] = [];
   let classes: any[] = [];
   let sections: any[] = [];
   let academicYears: any[] = [];
   let feeHeads: FeeHead[] = [];
   let concessions: any[] = [];
-  let refunds: any[] = [];
   let feeCredits: any[] = [];
 
   if (isSupabaseConfigured) {
-    try {
-      const [
-        duesRes,
-        receiptsRes,
-        paymentsRes,
-        studentsRes,
-        classesRes,
-        sectionsRes,
-        yearsRes,
-        headsRes,
-        concessionsRes,
-        refundsRes,
-        creditsRes,
-      ] = await Promise.all([
-        supabase.from("student_dues").select("*").eq("school_id", schoolId),
-        supabase.from("fee_receipts").select("*").eq("school_id", schoolId),
-        supabase.from("fee_payments").select("*").eq("school_id", schoolId),
-        supabase.from("students").select("*").eq("school_id", schoolId).is("deleted_at", null),
-        supabase.from("classes").select("id, name").eq("school_id", schoolId),
-        supabase.from("sections").select("id, name, class_id").eq("school_id", schoolId),
-        supabase.from("academic_years").select("id, label, is_current").eq("school_id", schoolId),
-        supabase.from("fee_heads").select("id, name, code").eq("school_id", schoolId),
-        supabase.from("student_concessions").select("*").eq("school_id", schoolId),
-        supabase.from("fee_refunds").select("*").eq("school_id", schoolId),
-        supabase.from("fee_credits").select("*").eq("school_id", schoolId),
-      ]);
+    const [
+      duesRes,
+      receiptsRes,
+      paymentsRes,
+      itemsRes,
+      studentsRes,
+      enrollmentsRes,
+      classesRes,
+      sectionsRes,
+      yearsRes,
+      headsRes,
+      concessionsRes,
+      creditsRes,
+    ] = await Promise.all([
+      supabase.from("student_dues").select("*").eq("school_id", schoolId),
+      supabase.from("fee_receipts").select("*").eq("school_id", schoolId),
+      supabase.from("fee_payments").select("*").eq("school_id", schoolId),
+      supabase.from("fee_receipt_items").select("receipt_id, due_id").eq("school_id", schoolId),
+      supabase.from("students").select("*").eq("school_id", schoolId).is("deleted_at", null),
+      supabase
+        .from("student_enrollments")
+        .select("student_id, class_id, section_id, academic_year_id, status, created_at")
+        .eq("school_id", schoolId)
+        .in("status", ["active", "enrolled"])
+        .order("created_at", { ascending: false }),
+      supabase.from("classes").select("id, name, sort_order").eq("school_id", schoolId).order("sort_order", { ascending: true }).order("name", { ascending: true }),
+      supabase.from("sections").select("id, name, class_id").eq("school_id", schoolId),
+      supabase.from("academic_years").select("id, label, start_date, end_date, is_current").eq("school_id", schoolId).order("start_date", { ascending: false }),
+      supabase.from("fee_heads").select("id, name, code").eq("school_id", schoolId),
+      supabase.from("student_concessions").select("*").eq("school_id", schoolId),
+      supabase.from("fee_credits").select("*").eq("school_id", schoolId),
+    ]);
 
-      dues = (duesRes.data || []) as StudentDue[];
-      receipts = (receiptsRes.data || []) as FeeReceipt[];
-      payments = (paymentsRes.data || []) as FeePayment[];
-      students = studentsRes.data || [];
-      classes = classesRes.data || [];
-      sections = sectionsRes.data || [];
-      academicYears = (yearsRes.data || []).map((y: any) => ({
-        id: y.id,
-        name: y.label || y.name || "Academic Year",
-        label: y.label || y.name || "Academic Year",
-        is_current: Boolean(y.is_current),
-      }));
-      feeHeads = (headsRes.data || []) as FeeHead[];
-      concessions = concessionsRes.data || [];
-      refunds = refundsRes.data || [];
-      feeCredits = creditsRes.data || [];
-    } catch (err) {
-      console.warn("Supabase query fallback to localStorage for fee reports:", err);
-    }
-  }
+    if (duesRes.error) throw new Error(duesRes.error.message || "Failed to load fee dues for reports.");
+    if (receiptsRes.error) throw new Error(receiptsRes.error.message || "Failed to load fee receipts for reports.");
+    if (studentsRes.error) throw new Error(studentsRes.error.message || "Failed to load students for reports.");
 
-  // Local storage fallback if database returned empty
-  if (dues.length === 0 && receipts.length === 0) {
+    dues = (duesRes.data || []) as StudentDue[];
+    receipts = (receiptsRes.data || []) as FeeReceipt[];
+    payments = (paymentsRes.data || []) as FeePayment[];
+    receiptItems = (itemsRes.data || []) as Array<{ receipt_id: string; due_id: string }>;
+    students = studentsRes.data || [];
+    enrollments = enrollmentsRes.data || [];
+    classes = classesRes.data || [];
+    sections = sectionsRes.data || [];
+    academicYears = (yearsRes.data || []).map((y: any) => ({
+      id: y.id,
+      name: y.label || "Academic Year",
+      label: y.label || "Academic Year",
+      is_current: Boolean(y.is_current),
+    }));
+    feeHeads = (headsRes.data || []) as FeeHead[];
+    concessions = concessionsRes.data || [];
+    feeCredits = creditsRes.data || [];
+  } else {
     dues = lsGet<StudentDue>(`myzkool_student_dues_${schoolId}`);
     receipts = lsGet<FeeReceipt>(`myzkool_fee_receipts_${schoolId}`);
     payments = lsGet<FeePayment>(`myzkool_fee_payments_${schoolId}`);
+    receiptItems = lsGet<any>(`myzkool_fee_receipt_items_${schoolId}`);
     students = lsGet<any>(`myzkool_students_${schoolId}`).filter((s: any) => !s.deleted_at);
+    enrollments = lsGet<any>(`myzkool_student_enrollments_${schoolId}`);
     classes = lsGet<any>(`myzkool_classes_${schoolId}`);
     sections = lsGet<any>(`myzkool_sections_${schoolId}`);
     const cachedYears = lsGet<any>(`myzkool_academic_years_${schoolId}`);
@@ -288,69 +307,157 @@ export async function getFeeReportsDashboardData(
     }));
     feeHeads = lsGet<FeeHead>(`myzkool_fee_heads_${schoolId}`);
     concessions = lsGet<any>(`myzkool_student_concessions_${schoolId}`);
-    refunds = lsGet<any>(`myzkool_fee_refunds_${schoolId}`);
     feeCredits = lsGet<any>(`myzkool_fee_credits_${schoolId}`);
   }
 
-  const studentCreditsMap = new Map<string, number>();
-  let totalAdvanceCreditsPaise = 0;
-  for (const c of feeCredits) {
-    const rem = Number(c.remaining_paise) || 0;
-    if (rem > 0) {
-      totalAdvanceCreditsPaise += rem;
-      studentCreditsMap.set(c.student_id, (studentCreditsMap.get(c.student_id) || 0) + rem);
+  const targetYearId = filters.academic_year_id || academicYears.find(y => y.is_current)?.id || academicYears[0]?.id;
+
+  // Deduplicate student_enrollments for target academic year (falls back to any active enrollment & admission_class_id)
+  const enrollmentMap = new Map<string, { class_id?: string; section_id?: string }>();
+  const sortedEnrollments = [...enrollments].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+  for (const e of sortedEnrollments) {
+    if (e.status && e.status !== "active" && e.status !== "enrolled") continue;
+    if (targetYearId && e.academic_year_id && e.academic_year_id !== targetYearId) continue;
+    if (!enrollmentMap.has(e.student_id)) {
+      enrollmentMap.set(e.student_id, { class_id: e.class_id, section_id: e.section_id });
+    }
+  }
+  for (const e of sortedEnrollments) {
+    if (e.status && e.status !== "active" && e.status !== "enrolled") continue;
+    if (!enrollmentMap.has(e.student_id)) {
+      enrollmentMap.set(e.student_id, { class_id: e.class_id, section_id: e.section_id });
     }
   }
 
+  // Enrich students with resolved class_id and section_id so all downstream class filters & summaries work reliably
+  const resolvedStudents = students.map((s) => {
+    const enr = enrollmentMap.get(s.id);
+    return {
+      ...s,
+      class_id: enr?.class_id || s.class_id || s.admission_class_id,
+      section_id: enr?.section_id || s.section_id,
+    };
+  });
+
+  // Scope advance credits to target AY
+  const scopedFeeCredits = feeCredits.filter((c) => {
+    if (Number(c.remaining_paise || 0) <= 0) return false;
+    if (targetYearId && c.academic_year_id && c.academic_year_id !== targetYearId) return false;
+    return true;
+  });
+
   // Build lookup maps
-  const studentMap = new Map<string, any>(students.map(s => [s.id, s]));
+  const studentMap = new Map<string, any>(resolvedStudents.map(s => [s.id, s]));
   const classMap = new Map<string, any>(classes.map(c => [c.id, c]));
-  const sectionMap = new Map<string, any>(sections.map(sc => [sc.id, sc]));
+  const dueMap = new Map<string, StudentDue>(dues.map(d => [d.id, d]));
+
+  // Derive effective date filter bounds from date_range preset or explicit start/end
+  let filterStartDate = filters.start_date || "";
+  let filterEndDate = filters.end_date || "";
+  if (!filterStartDate && !filterEndDate && filters.date_range && filters.date_range !== "all" && filters.date_range !== "apr_mar") {
+    const [yr, mo, dy] = todayStr.split("-").map(Number);
+    if (filters.date_range === "today") {
+      filterStartDate = todayStr;
+      filterEndDate = todayStr;
+    } else if (filters.date_range === "this_week") {
+      const dow = new Date(Date.UTC(yr, mo - 1, dy)).getUTCDay();
+      const monDiff = dow === 0 ? -6 : 1 - dow;
+      const mon = new Date(Date.UTC(yr, mo - 1, dy + monDiff));
+      filterStartDate = mon.toISOString().split("T")[0];
+      filterEndDate = todayStr;
+    } else if (filters.date_range === "this_month") {
+      filterStartDate = `${todayStr.slice(0, 7)}-01`;
+      filterEndDate = todayStr;
+    } else if (filters.date_range === "this_quarter") {
+      const qStartMonth = Math.floor((mo - 1) / 3) * 3 + 1;
+      filterStartDate = `${yr}-${String(qStartMonth).padStart(2, "0")}-01`;
+      filterEndDate = todayStr;
+    } else if (filters.date_range === "this_year") {
+      filterStartDate = `${yr}-01-01`;
+      filterEndDate = todayStr;
+    }
+  }
 
   // 2. Filter Dues, Receipts, and Payments based on Global Filters
-  const targetYearId = filters.academic_year_id || academicYears.find(y => y.is_current)?.id || academicYears[0]?.id;
+  const searchTerm = (filters.search || "").trim().toLowerCase();
+  const matchesSearch = (studentId: string) => {
+    if (!searchTerm) return true;
+    const std = studentMap.get(studentId);
+    if (!std) return false;
+    const fullName = `${std.first_name || ""} ${std.last_name || ""}`.toLowerCase();
+    return (
+      fullName.includes(searchTerm) ||
+      (std.admission_no || "").toLowerCase().includes(searchTerm)
+    );
+  };
 
   const filteredDues = dues.filter(d => {
     if (targetYearId && d.academic_year_id && d.academic_year_id !== targetYearId) return false;
     const std = studentMap.get(d.student_id);
-    if (filters.class_id && std && std.class_id !== filters.class_id) return false;
-    if (filters.section_id && std && std.section_id !== filters.section_id) return false;
+    if (filters.class_id && (!std || std.class_id !== filters.class_id)) return false;
+    if (filters.section_id && (!std || std.section_id !== filters.section_id)) return false;
     if (filters.fee_category_id && d.fee_head_id !== filters.fee_category_id) return false;
     if (filters.invoice_status && filters.invoice_status !== "all" && d.status !== filters.invoice_status) return false;
+    if (!matchesSearch(d.student_id)) return false;
     return true;
   });
+
+  const receiptPaymentModesMap = new Map<string, PaymentMode[]>();
+  for (const p of payments) {
+    const arr = receiptPaymentModesMap.get(p.receipt_id) || [];
+    arr.push(p.mode);
+    receiptPaymentModesMap.set(p.receipt_id, arr);
+  }
 
   const activeReceipts = receipts.filter(r => r.status === "active");
   const filteredReceipts = activeReceipts.filter(r => {
     if (targetYearId && r.academic_year_id && r.academic_year_id !== targetYearId) return false;
     const std = studentMap.get(r.student_id);
-    if (filters.class_id && std && std.class_id !== filters.class_id) return false;
-    if (filters.section_id && std && std.section_id !== filters.section_id) return false;
+    if (filters.class_id && (!std || std.class_id !== filters.class_id)) return false;
+    if (filters.section_id && (!std || std.section_id !== filters.section_id)) return false;
+    if (filterStartDate && r.receipt_date < filterStartDate) return false;
+    if (filterEndDate && r.receipt_date > filterEndDate) return false;
+    if (filters.payment_method && filters.payment_method !== "all") {
+      const modes = receiptPaymentModesMap.get(r.id) || [r.source === "online" ? "online" : "cash"];
+      if (!modes.some((m) => m.toLowerCase() === filters.payment_method!.toLowerCase())) return false;
+    }
+    if (!matchesSearch(r.student_id)) return false;
     return true;
   });
 
   const receiptIds = new Set(filteredReceipts.map(r => r.id));
-  const filteredPayments = payments.filter(p => receiptIds.has(p.receipt_id));
+  const filteredPayments = payments.filter(p => {
+    if (!receiptIds.has(p.receipt_id)) return false;
+    if (filters.payment_method && filters.payment_method !== "all") {
+      return p.mode.toLowerCase() === filters.payment_method.toLowerCase();
+    }
+    return true;
+  });
 
-  // 3. Financial Metrics Baseline & Aggregation
-  // In the reference image, the school has a full annual baseline:
-  // Total Billed: ₹42,50,000 (248 invoices generated, ↑ 12%)
-  // Total Collected: ₹31,80,000 (186 payments received, ↑ 18%)
-  // Outstanding Dues: ₹10,70,000 (62 invoices pending, ↓ 8%)
-  // Total Discounts: ₹2,15,000 (124 concessions applied, ↑ 5%)
-  // Collection Rate: 74.8% of total billed amount (↑ 4.2%)
-  
-  // Real database dynamic increments:
-  // 3. Authoritative Financial Metrics Baseline & Aggregation
+  const filteredStudentsForSummary = resolvedStudents.filter((s) => {
+    if (filters.class_id && s.class_id !== filters.class_id) return false;
+    if (filters.section_id && s.section_id !== filters.section_id) return false;
+    if (!matchesSearch(s.id)) return false;
+    return true;
+  });
+
+  // 3. Authoritative Financial Metrics Aggregation
   const activeDues = filteredDues.filter(d => d.status !== "cancelled" && d.status !== "waived");
   const authSummary = computeAuthoritativeFinancialSummary({
     dues: filteredDues,
-    credits: feeCredits,
+    credits: scopedFeeCredits,
     receipts: filteredReceipts,
-    students,
+    students: filteredStudentsForSummary,
     academicYearId: targetYearId,
     asOfDateStr: todayStr,
   });
+
+  const concessionDuesCount = filteredDues.filter(d => d.status !== "cancelled" && (d.concession_paise || 0) > 0).length;
+  const scopedConcessionsCount = concessions.filter((c) => !targetYearId || c.academic_year_id === targetYearId).length;
+  const feeSettlementRatePct =
+    authSummary.total_net_billed_paise > 0
+      ? Math.min(100, Number(((authSummary.total_allocated_paid_paise / authSummary.total_net_billed_paise) * 100).toFixed(1)))
+      : 0;
 
   const summary: FinancialSummaryCards = {
     total_billed_paise: authSummary.total_gross_billed_paise,
@@ -359,18 +466,24 @@ export async function getFeeReportsDashboardData(
     billed_trend_pct: 0,
 
     total_collected_paise: authSummary.total_collected_paise,
+    total_allocated_paid_paise: authSummary.total_allocated_paid_paise,
+    available_advance_credit_paise: authSummary.total_advance_credit_paise,
     payments_received_count: filteredReceipts.length,
     collected_trend_pct: 0,
 
     outstanding_dues_paise: authSummary.net_outstanding_paise,
+    gross_outstanding_paise: authSummary.total_gross_pending_paise,
+    overdue_paise: authSummary.net_overdue_paise,
     invoices_pending_count: authSummary.pending_dues_count,
+    pending_students_count: authSummary.distinct_students_with_dues_count,
     outstanding_trend_pct: 0,
 
     total_discounts_paise: authSummary.total_concessions_paise,
-    concessions_applied_count: concessions.length > 0 ? concessions.length : activeDues.filter(d => (d.concession_paise || 0) > 0).length,
+    concessions_applied_count: scopedConcessionsCount + concessionDuesCount,
     discounts_trend_pct: 0,
 
     collection_rate_pct: authSummary.collection_rate_pct,
+    fee_settlement_rate_pct: feeSettlementRatePct,
     collection_rate_trend_pct: 0,
   };
 
@@ -453,28 +566,33 @@ export async function getFeeReportsDashboardData(
   ];
   const totalCollectedForMethodsPaise = dynamicPaidPaise;
 
-  // 6. Class-wise Collection Summary from real active dues
+  // 6. Class-wise Collection Summary from resolved student_enrollments & active dues
   const classSummaryMap = new Map<string, ClassCollectionSummary>();
   for (const c of classes) {
     classSummaryMap.set(c.id, {
       class_id: c.id,
       class_name: c.name,
+      gross_billed_paise: 0,
+      concession_paise: 0,
       total_billed_paise: 0,
       collected_paise: 0,
+      actual_collected_paise: 0,
       outstanding_paise: 0,
+      overdue_paise: 0,
       collection_pct: 0,
       students_with_dues_count: 0,
       total_students_count: 0,
     });
   }
 
-  for (const s of students) {
+  for (const s of filteredStudentsForSummary) {
     if (s.class_id && classSummaryMap.has(s.class_id)) {
       classSummaryMap.get(s.class_id)!.total_students_count++;
     }
   }
 
-  for (const d of activeDues) {
+  for (const d of filteredDues) {
+    if (d.status === "cancelled") continue;
     const std = studentMap.get(d.student_id);
     if (!std || !std.class_id) continue;
     let entry = classSummaryMap.get(std.class_id);
@@ -482,26 +600,45 @@ export async function getFeeReportsDashboardData(
       entry = {
         class_id: std.class_id,
         class_name: classMap.get(std.class_id)?.name || "Class",
+        gross_billed_paise: 0,
+        concession_paise: 0,
         total_billed_paise: 0,
         collected_paise: 0,
+        actual_collected_paise: 0,
         outstanding_paise: 0,
+        overdue_paise: 0,
         collection_pct: 0,
         students_with_dues_count: 0,
         total_students_count: 0,
       };
       classSummaryMap.set(std.class_id, entry);
     }
-    entry.total_billed_paise += d.gross_paise || (d.net_paise + (d.concession_paise || 0)) || 0;
+    const gross = d.gross_paise ?? (Number(d.net_paise || 0) + Number(d.concession_paise || 0));
+    const concession = d.concession_paise || 0;
+    const net = d.status === "waived" ? 0 : (d.net_paise ?? Math.max(0, gross - concession));
+    entry.gross_billed_paise = (entry.gross_billed_paise || 0) + gross;
+    entry.concession_paise = (entry.concession_paise || 0) + concession;
+    entry.total_billed_paise += net;
     entry.collected_paise += d.paid_paise || 0;
   }
 
-  // Calculate net outstanding per class from authoritative student breakdown
+  for (const r of filteredReceipts) {
+    const std = studentMap.get(r.student_id);
+    if (!std || !std.class_id) continue;
+    const entry = classSummaryMap.get(std.class_id);
+    if (entry) {
+      entry.actual_collected_paise = (entry.actual_collected_paise || 0) + (Number(r.total_paise) || 0);
+    }
+  }
+
+  // Calculate net outstanding & overdue per class from authoritative student breakdown
   for (const [studentId, studentBreakdown] of authSummary.studentsMap.entries()) {
     const std = studentMap.get(studentId);
     if (!std || !std.class_id) continue;
     const entry = classSummaryMap.get(std.class_id);
     if (entry) {
       entry.outstanding_paise += studentBreakdown.net_pending_paise;
+      entry.overdue_paise = (entry.overdue_paise || 0) + studentBreakdown.net_overdue_paise;
       if (studentBreakdown.net_pending_paise > 0) {
         entry.students_with_dues_count++;
       }
@@ -510,14 +647,16 @@ export async function getFeeReportsDashboardData(
 
   for (const item of classSummaryMap.values()) {
     if (item.total_billed_paise > 0) {
-      item.collection_pct = Number(((item.collected_paise / item.total_billed_paise) * 100).toFixed(1));
+      item.collection_pct = Math.min(100, Number(((item.collected_paise / item.total_billed_paise) * 100).toFixed(1)));
     }
   }
 
-  const classSummaries: ClassCollectionSummary[] = Array.from(classSummaryMap.values());
+  const classSummaries: ClassCollectionSummary[] = Array.from(classSummaryMap.values()).filter(
+    (c) => !filters.class_id || c.class_id === filters.class_id
+  );
 
   // 7. Outstanding Dues Aging Analysis
-  const now = new Date(today);
+  const now = new Date(getTodayIST());
   const agingBuckets = {
     not_due: { amount: 0, count: 0 },
     "1_30": { amount: 0, count: 0 },
@@ -558,12 +697,11 @@ export async function getFeeReportsDashboardData(
   ];
 
   // 8. Top Students with Outstanding Dues (Directly from Authoritative Student Breakdown)
-  const topStudentsList = Array.from(authSummary.studentsMap.values())
+  const allOutstandingStudentsList = Array.from(authSummary.studentsMap.values())
     .filter((s) => s.net_pending_paise > 0)
-    .sort((a, b) => b.net_pending_paise - a.net_pending_paise)
-    .slice(0, 10);
+    .sort((a, b) => b.net_pending_paise - a.net_pending_paise);
 
-  const topOutstandingStudents: TopOutstandingStudent[] = topStudentsList.map((sBreakdown) => {
+  const mapOutstandingStudent = (sBreakdown: any): TopOutstandingStudent => {
     const s = studentMap.get(sBreakdown.student_id);
     const fullName = s ? `${s.first_name || ""} ${s.last_name || ""}`.trim() || "Student" : "Student";
     const initials = fullName.split(" ").filter(Boolean).map(p => p[0]).slice(0, 2).join("").toUpperCase() || "ST";
@@ -575,32 +713,50 @@ export async function getFeeReportsDashboardData(
       admission_no: s?.admission_no || "—",
       initials,
       class_name: cName,
-      total_billed_paise: sBreakdown.gross_billed_paise,
+      total_billed_paise: sBreakdown.net_billed_paise,
       paid_amount_paise: sBreakdown.paid_paise,
       balance_due_paise: sBreakdown.net_pending_paise,
       due_date: formatDisplayDate(sBreakdown.earliest_due_date || ""),
       status: sBreakdown.net_overdue_paise > 0 ? "Overdue" : "Due Soon",
     };
-  });
+  };
 
-  // 9. Recent Fee Transactions
-  const recentTransactions: RecentTransactionRow[] = filteredReceipts.slice(0, 10).map(r => {
-    const s = studentMap.get(r.student_id);
-    const fullName = s ? `${s.first_name || ""} ${s.last_name || ""}`.trim() || "Student" : "Student";
-    return {
-      receipt_id: r.id,
-      receipt_no: r.receipt_no,
-      date_time: formatDisplayDate(r.receipt_date),
-      iso_date: r.receipt_date,
-      student_id: r.student_id,
-      student_name: fullName,
-      admission_no: s?.admission_no || "—",
-      invoice_ref: "INV-" + (r.receipt_no || "REC"),
-      amount_paise: r.total_paise,
-      payment_method: ((r as any).payment_mode || (r.source === "online" ? "Online" : "Cash")),
-      status: "received",
-    };
-  });
+  const allOutstandingStudents = allOutstandingStudentsList.map(mapOutstandingStudent);
+  const topOutstandingStudents: TopOutstandingStudent[] = allOutstandingStudents.slice(0, 10);
+
+  // 9. Fee Transactions (with real linked invoice numbers — never fake "INV-" strings)
+  const itemsByReceipt = new Map<string, string[]>();
+  for (const it of receiptItems) {
+    const due = dueMap.get(it.due_id);
+    const label = due?.invoice_no || due?.description || "";
+    if (!label) continue;
+    const arr = itemsByReceipt.get(it.receipt_id) || [];
+    if (!arr.includes(label)) arr.push(label);
+    itemsByReceipt.set(it.receipt_id, arr);
+  }
+
+  const allFilteredTransactions: RecentTransactionRow[] = [...filteredReceipts]
+    .sort((a, b) => (b.receipt_date || "").localeCompare(a.receipt_date || ""))
+    .map(r => {
+      const s = studentMap.get(r.student_id);
+      const fullName = s ? `${s.first_name || ""} ${s.last_name || ""}`.trim() || "Student" : "Student";
+      const linkedModes = receiptPaymentModesMap.get(r.id);
+      const linkedInvs = itemsByReceipt.get(r.id) || [];
+      return {
+        receipt_id: r.id,
+        receipt_no: r.receipt_no,
+        date_time: formatDisplayDate(r.receipt_date),
+        iso_date: r.receipt_date,
+        student_id: r.student_id,
+        student_name: fullName,
+        admission_no: s?.admission_no || "—",
+        invoice_ref: linkedInvs.length > 0 ? linkedInvs.join(", ") : "Advance Deposit",
+        amount_paise: r.total_paise,
+        payment_method: linkedModes?.[0] || ((r as any).payment_mode || (r.source === "online" ? "Online" : "Cash")),
+        status: "received",
+      };
+    });
+  const recentTransactions = allFilteredTransactions.slice(0, 10);
 
   return {
     summary,
@@ -611,8 +767,10 @@ export async function getFeeReportsDashboardData(
     classSummaries,
     agingAnalysis,
     topOutstandingStudents,
+    allOutstandingStudents,
     recentTransactions,
-    availableAcademicYears: academicYears.map(y => ({ id: y.id, name: y.name || "2025-2026", is_current: !!y.is_current })),
+    allFilteredTransactions,
+    availableAcademicYears: academicYears.map(y => ({ id: y.id, name: y.label || y.name || "Academic Year", is_current: !!y.is_current })),
     availableClasses: classes.map(c => ({ id: c.id, name: c.name })),
     availableSections: sections.map(s => ({ id: s.id, name: s.name, class_id: s.class_id })),
     availableFeeCategories: feeHeads.map(h => ({ id: h.id, name: h.name, code: h.code })),
@@ -639,12 +797,13 @@ export function exportFeeReportsExcel(data: FeeReportsDashboardData, schoolName:
 
   // Section 1: KPI Metrics
   lines.push("1. FINANCIAL SUMMARY METRICS");
-  lines.push("Metric,Amount (INR),Count / Rate,Trend vs Last Period");
-  lines.push(`Total Billed,${esc(formatPaiseCompact(data.summary.total_billed_paise))},${data.summary.invoices_generated_count} invoices,+${data.summary.billed_trend_pct}%`);
-  lines.push(`Total Collected,${esc(formatPaiseCompact(data.summary.total_collected_paise))},${data.summary.payments_received_count} payments,+${data.summary.collected_trend_pct}%`);
-  lines.push(`Outstanding Dues,${esc(formatPaiseCompact(data.summary.outstanding_dues_paise))},${data.summary.invoices_pending_count} pending,${data.summary.outstanding_trend_pct}%`);
-  lines.push(`Total Discounts,${esc(formatPaiseCompact(data.summary.total_discounts_paise))},${data.summary.concessions_applied_count} concessions,+${data.summary.discounts_trend_pct}%`);
-  lines.push(`Collection Rate,${data.summary.collection_rate_pct}%,of total billed amount,+${data.summary.collection_rate_trend_pct}%`);
+  lines.push("Metric,Amount (INR),Details");
+  lines.push(`Gross Fees,${esc(formatPaiseCompact(data.summary.total_billed_paise))},${data.summary.invoices_generated_count} dues`);
+  lines.push(`Discounts & Waivers,${esc(formatPaiseCompact(data.summary.total_discounts_paise))},${data.summary.concessions_applied_count} concessions/waivers`);
+  lines.push(`Net Billed Demand,${esc(formatPaiseCompact(data.summary.total_net_billed_paise))},After concessions & waivers`);
+  lines.push(`Actual Collections (Receipts),${esc(formatPaiseCompact(data.summary.total_collected_paise))},${data.summary.payments_received_count} receipts (includes ${formatPaiseCompact(data.summary.available_advance_credit_paise ?? 0)} advance credit)`);
+  lines.push(`Paid Against Fees,${esc(formatPaiseCompact(data.summary.total_allocated_paid_paise ?? data.summary.total_collected_paise))},${data.summary.fee_settlement_rate_pct ?? data.summary.collection_rate_pct}% fee settlement`);
+  lines.push(`Net Payable Outstanding,${esc(formatPaiseCompact(data.summary.outstanding_dues_paise))},${data.summary.pending_students_count ?? 0} students (Gross pending ${formatPaiseCompact(data.summary.gross_outstanding_paise ?? data.summary.outstanding_dues_paise)})`);
   lines.push("");
 
   // Section 2: Payment Methods
@@ -653,7 +812,7 @@ export function exportFeeReportsExcel(data: FeeReportsDashboardData, schoolName:
   data.paymentMethods.forEach(p => {
     lines.push(`${esc(p.label)},${esc(formatPaiseCompact(p.amount_paise))},${p.count},${p.percentage}%`);
   });
-  lines.push(`Total Confirmed Collections,${esc(formatPaiseCompact(data.totalCollectedForMethodsPaise))},100%`);
+  lines.push(`Total Confirmed Collections,${esc(formatPaiseCompact(data.totalCollectedForMethodsPaise))},,${data.totalCollectedForMethodsPaise > 0 ? "100%" : "0%"}`);
   lines.push("");
 
   // Section 3: Class-wise
@@ -679,10 +838,10 @@ export function exportFeeReportsExcel(data: FeeReportsDashboardData, schoolName:
   });
   lines.push("");
 
-  // Section 5: Top Students
+  // Section 5: Students with Outstanding Dues (Full Filtered Set)
   lines.push("5. TOP STUDENTS WITH OUTSTANDING DUES");
-  lines.push("Student Name,Admission No,Class,Total Billed,Paid Amount,Balance Due,Due Date,Status");
-  data.topOutstandingStudents.forEach(s => {
+  lines.push("Student Name,Admission No,Class,Net Billed,Paid Against Fees,Net Payable,Due Date,Status");
+  (data.allOutstandingStudents || data.topOutstandingStudents).forEach(s => {
     lines.push([
       esc(s.student_name),
       esc(s.admission_no),
@@ -696,10 +855,10 @@ export function exportFeeReportsExcel(data: FeeReportsDashboardData, schoolName:
   });
   lines.push("");
 
-  // Section 6: Recent Transactions
+  // Section 6: Fee Transactions (Full Filtered Set)
   lines.push("6. RECENT FEE TRANSACTIONS");
-  lines.push("Date & Time,Receipt No,Student Name,Invoice Ref,Amount,Payment Method,Status");
-  data.recentTransactions.forEach(t => {
+  lines.push("Date,Receipt No,Student Name,Invoice / Ref,Amount,Payment Method,Status");
+  (data.allFilteredTransactions || data.recentTransactions).forEach(t => {
     lines.push([
       esc(t.date_time),
       esc(t.receipt_no),
@@ -777,29 +936,29 @@ export function generateFeeReportPrintHTML(
 
   <div class="kpi-grid">
     <div class="kpi-card">
-      <div class="kpi-label">Total Billed</div>
-      <div class="kpi-val">${formatPaiseCompact(data.summary.total_billed_paise)}</div>
-      <div class="kpi-sub">${data.summary.invoices_generated_count} invoices</div>
+      <div class="kpi-label">Net Billed Demand</div>
+      <div class="kpi-val">${formatPaiseCompact(data.summary.total_net_billed_paise)}</div>
+      <div class="kpi-sub">Gross ${formatPaiseCompact(data.summary.total_billed_paise)} - ${formatPaiseCompact(data.summary.total_discounts_paise)} waivers</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Total Collected</div>
+      <div class="kpi-label">Actual Collections</div>
       <div class="kpi-val" style="color:#15803D;">${formatPaiseCompact(data.summary.total_collected_paise)}</div>
-      <div class="kpi-sub">${data.summary.payments_received_count} payments</div>
+      <div class="kpi-sub">${data.summary.payments_received_count} receipts · ${formatPaiseCompact(data.summary.available_advance_credit_paise ?? 0)} advance</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Outstanding Dues</div>
+      <div class="kpi-label">Net Payable Outstanding</div>
       <div class="kpi-val" style="color:#DC2626;">${formatPaiseCompact(data.summary.outstanding_dues_paise)}</div>
-      <div class="kpi-sub">${data.summary.invoices_pending_count} pending</div>
+      <div class="kpi-sub">Gross pending ${formatPaiseCompact(data.summary.gross_outstanding_paise ?? data.summary.outstanding_dues_paise)}</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Total Discounts</div>
+      <div class="kpi-label">Fee Waivers & Concessions</div>
       <div class="kpi-val" style="color:#D97706;">${formatPaiseCompact(data.summary.total_discounts_paise)}</div>
-      <div class="kpi-sub">${data.summary.concessions_applied_count} applied</div>
+      <div class="kpi-sub">${data.summary.concessions_applied_count} concessions / RTE waivers</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Collection Rate</div>
-      <div class="kpi-val" style="color:#7C3AED;">${data.summary.collection_rate_pct}%</div>
-      <div class="kpi-sub">of total demand</div>
+      <div class="kpi-label">Fee Settlement Rate</div>
+      <div class="kpi-val" style="color:#2158E0;">${data.summary.fee_settlement_rate_pct ?? data.summary.collection_rate_pct}%</div>
+      <div class="kpi-sub">Paid ${formatPaiseCompact(data.summary.total_allocated_paid_paise ?? data.summary.total_collected_paise)} vs net demand</div>
     </div>
   </div>
 

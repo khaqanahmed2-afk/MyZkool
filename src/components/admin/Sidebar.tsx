@@ -68,7 +68,23 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
     items: [
       { label: "Students", href: "/admin/students", icon: Users, exact: true },
       { label: "Admissions", href: "/admin/students/new", icon: UserPlus, exact: true },
-      { label: "Academics", href: "/admin/settings/classes", icon: GraduationCap, exact: true },
+      {
+        label: "Academics",
+        href: "/admin/academics",
+        icon: GraduationCap,
+        children: [
+          { label: "Academic Overview", href: "/admin/academics", exact: true },
+          { label: "Classes & Sections", href: "/admin/academics/classes" },
+          { label: "Subjects", href: "/admin/academics/subjects" },
+          { label: "Academic Sessions", href: "/admin/academics/sessions" },
+          { label: "Timetable", href: "/admin/academics/timetable" },
+          { label: "Syllabus", href: "/admin/academics/syllabus" },
+          { label: "Lesson Plans", href: "/admin/academics/lesson-plans" },
+          { label: "Homework", href: "/admin/academics/homework" },
+          { label: "Student Promotion", href: "/admin/academics/promotion" },
+          { label: "Academic Reports", href: "/admin/academics/reports" },
+        ],
+      },
       {
         label: "Attendance",
         href: "/admin/attendance",
@@ -82,7 +98,22 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
           { label: "Settings", href: "/admin/attendance/settings" },
         ],
       },
-      { label: "Examinations", href: "/admin/exams", icon: Award, exact: true },
+      {
+        label: "Examination",
+        href: "/admin/examinations",
+        icon: Award,
+        children: [
+          { label: "Exam Overview", href: "/admin/examinations", exact: true },
+          { label: "Exam Setup", href: "/admin/examinations/setup" },
+          { label: "Exam Schedule", href: "/admin/examinations/schedule" },
+          { label: "Admit Cards", href: "/admin/examinations/admit-cards" },
+          { label: "Marks Entry", href: "/admin/examinations/marks-entry" },
+          { label: "Grading System", href: "/admin/examinations/grading" },
+          { label: "Results", href: "/admin/examinations/results" },
+          { label: "Report Cards", href: "/admin/examinations/report-cards" },
+          { label: "Exam Reports", href: "/admin/examinations/reports" },
+        ],
+      },
     ],
   },
   {
@@ -95,11 +126,13 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         children: [
           { label: "Overview", href: "/admin/fees", exact: true },
           { label: "Fee Structures", href: "/admin/fees/setup/structures" },
-          { label: "Invoices", href: "/admin/fees/invoices" },
+          { label: "Student Fees", href: "/admin/fees/invoices" },
           { label: "Collections", href: "/admin/fees/collections" },
-          { label: "Discounts & Concessions", href: "/admin/fees/setup/concessions" },
+          { label: "Concessions", href: "/admin/fees/setup/concessions" },
+          { label: "Previous Year Balance", href: "/admin/fees/setup/previous-balance" },
           { label: "Dues & Reminders", href: "/admin/fees/reminders" },
           { label: "Reports", href: "/admin/fees/reports" },
+          { label: "Settings", href: "/admin/fees/setup/settings" },
         ],
       },
       { label: "Transport", href: "/admin/transport", icon: Bus, featureKey: "transport" },
@@ -133,9 +166,8 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
     ],
   },
   {
-    groupTitle: "Reports & Settings",
+    groupTitle: "System",
     items: [
-      { label: "Reports & Analytics", href: "/admin/fees/reports", icon: BarChart3, exact: true },
       {
         label: "Settings",
         href: "/admin/settings",
@@ -283,10 +315,7 @@ export function Sidebar({ school, isOpen, onClose }: SidebarProps) {
       );
     }
     if (child.exact) {
-      return (
-        current === target ||
-        current === "/admin/fees/dashboard"
-      );
+      return current === target;
     }
     return current === target || current.startsWith(target + "/");
   };

@@ -5,9 +5,11 @@ import {
   getStudentForCounter,
   collectFees,
   getTodayIST,
+  isDateClosed,
 } from "../../../services/collectionService";
 import {
   getStudentOutstandingInvoices,
+  getStudentAvailableAdvanceCredit,
   OutstandingInvoiceItem,
 } from "../../../services/feeCollectionsQueryService";
 import { formatPaise } from "../../../lib/amountInWords";
@@ -33,6 +35,7 @@ import type { StudentOption } from "./CollectFeeDrawerComponents";
 interface UseCollectFeeDrawerOptions {
   isOpen: boolean;
   initialStudentId?: string;
+  initialInvoiceNo?: string;
   academicYearId?: string;
   onSuccess: (receiptNo: string) => void;
 }
@@ -40,6 +43,7 @@ interface UseCollectFeeDrawerOptions {
 export function useCollectFeeDrawer({
   isOpen,
   initialStudentId,
+  initialInvoiceNo,
   academicYearId,
   onSuccess,
 }: UseCollectFeeDrawerOptions) {
@@ -67,9 +71,23 @@ export function useCollectFeeDrawer({
   const [invoicesLoading, setInvoicesLoading] = useState(false);
   const [invoiceLoadError, setInvoiceLoadError] = useState<string | null>(null);
   const [isAdvancePayment, setIsAdvancePayment] = useState(false);
+  const [availableAdvanceCreditPaise, setAvailableAdvanceCreditPaise] = useState(0);
+  const [applyAdvanceCredit, setApplyAdvanceCredit] = useState(false);
+  const [isBusinessDateClosed, setIsBusinessDateClosed] = useState(false);
 
   // Payment Form (Step 3)
-  const [amountRupees, setAmountRupees] = useState<string>("0");
+  const [amountRupees, setAmountRupeesRaw] = useState<string>("0");
+  const setAmountRupees = useCallback((rawVal: string) => {
+    let cleaned = String(rawVal ?? "").replace(/[^0-9.]/g, "");
+    const dotIdx = cleaned.indexOf(".");
+    if (dotIdx !== -1) {
+      cleaned = cleaned.slice(0, dotIdx + 1) + cleaned.slice(dotIdx + 1).replace(/\./g, "");
+    }
+    if (/^0[0-9]/.test(cleaned)) {
+      cleaned = cleaned.replace(/^0+/, "") || "0";
+    }
+    setAmountRupeesRaw(cleaned);
+  }, []);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMode>("upi");
   const [referenceNo, setReferenceNo] = useState("");
   const [chequeNo, setChequeNo] = useState("");
@@ -105,6 +123,22 @@ export function useCollectFeeDrawer({
       })
       .catch((e) => console.warn("Failed to load fee settings in useCollectFeeDrawer:", e));
   }, [schoolId]);
+
+  // Monitor closed business dates reactively
+  useEffect(() => {
+    if (!schoolId || !paymentDate) return;
+    let active = true;
+    isDateClosed(schoolId, paymentDate)
+      .then((closed) => {
+        if (active) setIsBusinessDateClosed(Boolean(closed));
+      })
+      .catch(() => {
+        if (active) setIsBusinessDateClosed(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [schoolId, paymentDate]);
 
   // Load Classes and Sections
   useEffect(() => {
@@ -152,22 +186,28 @@ export function useCollectFeeDrawer({
       setErrorMessage(null);
       try {
         const cleanYear = academicYearId && academicYearId !== "all" && academicYearId !== "" ? academicYearId : undefined;
-        const invList = await getStudentOutstandingInvoices(schoolId, studentId, cleanYear);
+        const [invList, availCredit] = await Promise.all([
+          getStudentOutstandingInvoices(schoolId, studentId, cleanYear),
+          getStudentAvailableAdvanceCredit(schoolId, studentId, cleanYear),
+        ]);
         setInvoices(invList);
+        setAvailableAdvanceCreditPaise(availCredit);
+        setApplyAdvanceCredit(false);
         setInvoiceLoadError(null);
 
         if (invList.length > 0) {
-          // Select all outstanding invoices by default for a complete collection
-          const allIds = new Set(invList.map((inv) => inv.id));
-          setSelectedInvoiceIds(allIds);
-          const totalPaise = invList.reduce((acc, curr) => acc + curr.balance_paise, 0);
-          setAmountRupees((totalPaise / 100).toFixed(0));
+          const matchingInv = initialInvoiceNo
+            ? invList.find((inv) => inv.invoice_number === initialInvoiceNo)
+            : undefined;
+          const targetInvoices = matchingInv ? [matchingInv] : invList;
+          setSelectedInvoiceIds(new Set(targetInvoices.map((inv) => inv.id)));
+          const totalPaise = targetInvoices.reduce((acc, curr) => acc + curr.balance_paise, 0);
+          setAmountRupees((totalPaise / 100).toFixed(2).replace(/\.00$/, ""));
           setIsAdvancePayment(false);
         } else {
-          // Student genuinely has 0 outstanding invoices
           setSelectedInvoiceIds(new Set());
           setAmountRupees("0");
-          setIsAdvancePayment(false); // DO NOT auto-select advance payment!
+          setIsAdvancePayment(false);
         }
       } catch (err: any) {
         const msg = err.message || "Failed to load outstanding invoices.";
@@ -301,7 +341,7 @@ export function useCollectFeeDrawer({
         totalPaise += inv.balance_paise;
       }
     }
-    setAmountRupees((totalPaise / 100).toFixed(0));
+    setAmountRupees((totalPaise / 100).toFixed(2).replace(/\.00$/, ""));
   };
 
   const selectAllInvoices = () => {
@@ -309,32 +349,86 @@ export function useCollectFeeDrawer({
     const allIds = new Set(invoices.map((i) => i.id));
     setSelectedInvoiceIds(allIds);
     const totalPaise = invoices.reduce((acc, curr) => acc + curr.balance_paise, 0);
-    setAmountRupees((totalPaise / 100).toFixed(0));
+    setAmountRupees((totalPaise / 100).toFixed(2).replace(/\.00$/, ""));
   };
+
+  const autoAllocateOldestFirst = () => {
+    setIsAdvancePayment(false);
+    // Invoices are already sorted oldest-first (Previous Year Balance first, then chronological terms)
+    const ordered = [...invoices].sort((a, b) => {
+      const aPrev = a.is_previous_year_balance ? 0 : 1;
+      const bPrev = b.is_previous_year_balance ? 0 : 1;
+      if (aPrev !== bPrev) return aPrev - bPrev;
+      return String(a.due_date || "").localeCompare(String(b.due_date || ""));
+    });
+    const allIds = new Set(ordered.map((i) => i.id));
+    setSelectedInvoiceIds(allIds);
+    const totalPaise = ordered.reduce((acc, curr) => acc + curr.balance_paise, 0);
+    setAmountRupees((totalPaise / 100).toFixed(2).replace(/\.00$/, ""));
+  };
+
+  const previousYearOutstandingPaise = useMemo(
+    () =>
+      invoices
+        .filter((inv) => inv.is_previous_year_balance)
+        .reduce((s, inv) => s + inv.balance_paise, 0),
+    [invoices]
+  );
+
+  const currentYearOutstandingPaise = useMemo(
+    () =>
+      invoices
+        .filter((inv) => !inv.is_previous_year_balance)
+        .reduce((s, inv) => s + inv.balance_paise, 0),
+    [invoices]
+  );
+
+  const totalStudentOutstandingPaise = previousYearOutstandingPaise + currentYearOutstandingPaise;
 
   const deselectAllInvoices = () => {
     setSelectedInvoiceIds(new Set());
     setAmountRupees("0");
   };
 
+  const allowAdvance = feeSettings?.allow_advance ?? true;
+
   const handleToggleAdvancePayment = (val: boolean) => {
+    if (val && !allowAdvance) {
+      setErrorMessage("Advance fee payments are disabled in school fee settings.");
+      return;
+    }
     setIsAdvancePayment(val);
     if (val) {
       setSelectedInvoiceIds(new Set());
+      setApplyAdvanceCredit(false);
       setAmountRupees("");
     } else {
       setAmountRupees("0");
     }
   };
 
-  const enteredPaise = Math.round((parseFloat(amountRupees.replace(/,/g, "")) || 0) * 100);
+  const enteredPaise = Math.max(0, Math.round((parseFloat(amountRupees.replace(/,/g, "")) || 0) * 100));
   const selectedInvoicesTotalPaise = invoices
     .filter((inv) => selectedInvoiceIds.has(inv.id))
     .reduce((s, inv) => s + inv.balance_paise, 0);
 
-  // Sequential allocation of payment to selected invoices
+  const appliedAdvanceCreditPaise =
+    applyAdvanceCredit && !isAdvancePayment && selectedInvoicesTotalPaise > 0
+      ? Math.min(availableAdvanceCreditPaise, selectedInvoicesTotalPaise)
+      : 0;
+
+  const handleToggleApplyAdvanceCredit = (checked: boolean) => {
+    setApplyAdvanceCredit(checked);
+    if (selectedInvoicesTotalPaise > 0 && !isAdvancePayment) {
+      const creditApplied = checked ? Math.min(availableAdvanceCreditPaise, selectedInvoicesTotalPaise) : 0;
+      const netCashNeeded = Math.max(0, selectedInvoicesTotalPaise - creditApplied);
+      setAmountRupees((netCashNeeded / 100).toFixed(0));
+    }
+  };
+
+  // Sequential allocation of monetary payment + applied advance credit to selected invoices
   const invoiceAllocations = useMemo(() => {
-    let remainingPayment = enteredPaise;
+    let remainingPayment = enteredPaise + appliedAdvanceCreditPaise;
     const lines = invoices
       .filter((inv) => selectedInvoiceIds.has(inv.id))
       .map((inv) => {
@@ -353,7 +447,7 @@ export function useCollectFeeDrawer({
 
     const advancePaise = Math.max(0, remainingPayment);
     return { lines, advancePaise };
-  }, [invoices, selectedInvoiceIds, enteredPaise]);
+  }, [invoices, selectedInvoiceIds, enteredPaise, appliedAdvanceCreditPaise]);
 
   // Step transitions
   const handleProceedToInvoices = () => {
@@ -374,8 +468,12 @@ export function useCollectFeeDrawer({
       setErrorMessage("Please select at least one invoice to pay, or opt for advance payment.");
       return;
     }
-    if (enteredPaise <= 0) {
-      setErrorMessage("Please enter an amount greater than zero.");
+    if (enteredPaise + appliedAdvanceCreditPaise <= 0) {
+      setErrorMessage("Please enter a payment amount greater than zero or apply advance credit.");
+      return;
+    }
+    if ((isAdvancePayment || invoiceAllocations.advancePaise > 0) && !allowAdvance) {
+      setErrorMessage("Advance payments exceed selected dues and are disabled in school settings.");
       return;
     }
     setErrorMessage(null);
@@ -421,8 +519,8 @@ export function useCollectFeeDrawer({
         setErrorMessage("Please select at least one invoice to pay, or opt for advance payment.");
         return;
       }
-      if (enteredPaise <= 0) {
-        setErrorMessage("Please enter an amount greater than zero.");
+      if (enteredPaise + appliedAdvanceCreditPaise <= 0) {
+        setErrorMessage("Please enter a payment amount greater than zero or apply advance credit.");
         return;
       }
       setErrorMessage(null);
@@ -445,13 +543,21 @@ export function useCollectFeeDrawer({
 
   // Submit payment (Step 3 -> Step 4)
   const handleSubmitPayment = async () => {
-    if (!schoolId || !selectedStudent) return;
-    if (enteredPaise <= 0) {
-      setErrorMessage("Please enter a valid payment amount greater than zero.");
+    if (!schoolId || !selectedStudent || isSubmitting) return;
+    if (enteredPaise + appliedAdvanceCreditPaise <= 0) {
+      setErrorMessage("Please enter a valid payment amount greater than zero or apply advance credit.");
+      return;
+    }
+    if (isBusinessDateClosed) {
+      setErrorMessage(`Business date ${paymentDate} is closed and cannot accept collections.`);
+      return;
+    }
+    if ((isAdvancePayment || invoiceAllocations.advancePaise > 0) && !allowAdvance) {
+      setErrorMessage("Advance payments are disabled in school fee settings.");
       return;
     }
 
-    if (paymentMethod === "cheque") {
+    if (enteredPaise > 0 && paymentMethod === "cheque") {
       if (!chequeNo.trim()) {
         setErrorMessage("Cheque number is required for Cheque payments.");
         return;
@@ -473,18 +579,22 @@ export function useCollectFeeDrawer({
     const targetAcademicYearId =
       academicYearId && academicYearId !== "all" ? academicYearId : "";
 
-    const paymentLine: any = {
-      mode: paymentMethod,
-      amount_paise: enteredPaise,
-      reference_no: referenceNo.trim() || (paymentMethod === "cheque" ? chequeNo.trim() : undefined),
-    };
+    const paymentLines: any[] = [];
+    if (enteredPaise > 0) {
+      const paymentLine: any = {
+        mode: paymentMethod,
+        amount_paise: enteredPaise,
+        reference_no: referenceNo.trim() || (paymentMethod === "cheque" ? chequeNo.trim() : undefined),
+      };
 
-    if (paymentMethod === "cheque") {
-      paymentLine.instrument_no = chequeNo.trim();
-      paymentLine.bank_name = bankName.trim();
-      paymentLine.instrument_date = chequeDate;
-    } else if (paymentMethod === "bank_transfer" && bankName.trim()) {
-      paymentLine.bank_name = bankName.trim();
+      if (paymentMethod === "cheque") {
+        paymentLine.instrument_no = chequeNo.trim();
+        paymentLine.bank_name = bankName.trim();
+        paymentLine.instrument_date = chequeDate;
+      } else if (paymentMethod === "bank_transfer" && bankName.trim()) {
+        paymentLine.bank_name = bankName.trim();
+      }
+      paymentLines.push(paymentLine);
     }
 
     const formattedRemarks = [
@@ -500,7 +610,8 @@ export function useCollectFeeDrawer({
       academic_year_id: targetAcademicYearId,
       receipt_date: paymentDate,
       selected_due_ids: targetDueIds.length > 0 ? targetDueIds : undefined,
-      payments: [paymentLine],
+      payments: paymentLines,
+      apply_advance_credit_paise: appliedAdvanceCreditPaise > 0 ? appliedAdvanceCreditPaise : undefined,
       remarks: formattedRemarks || undefined,
       source: paymentMethod === "online" ? "online" : "counter",
     };
@@ -525,8 +636,11 @@ export function useCollectFeeDrawer({
       });
 
       setIsReviewOpen(false);
-      setStep(4); // Successfully moved to Step 4: Receipt Confirmation
+      setStep(4);
       onSuccess(result.receipt_no);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("myzkool:fee-updated", { detail: { studentId: selectedStudent.id } }));
+      }
     } catch (err: any) {
       setErrorMessage(err.message || "Payment collection failed. Please verify amounts.");
     } finally {
@@ -686,7 +800,11 @@ export function useCollectFeeDrawer({
       },
     ];
 
-    const remainingBal = Math.max(0, selectedInvoicesTotalPaise - enteredPaise);
+    const remainingBal = Math.max(0, totalStudentOutstandingPaise - enteredPaise);
+    const paidPrevOnThisReceipt = breakdownList
+      .filter((b) => b.fee_particulars.toLowerCase().includes("previous year"))
+      .reduce((s, b) => s + (b.amount_paid_paise || 0), 0);
+    const priorPreviousBalPaise = Math.max(previousYearOutstandingPaise, paidPrevOnThisReceipt);
 
     return generateReceiptHTML(
       receipt,
@@ -697,7 +815,7 @@ export function useCollectFeeDrawer({
         admission_no: selectedStudent.admission_no,
         class_name: selectedStudent.class_name,
         balance_remaining_paise: remainingBal,
-        previous_balance_paise: 0,
+        previous_balance_paise: priorPreviousBalPaise,
       },
       {
         name: school?.name || feeSettings?.receipt_header_title || "MyZkool Academy",
@@ -741,10 +859,18 @@ export function useCollectFeeDrawer({
   };
 
   const handleSendToParent = () => {
-    setNotificationToast(
-      `Receipt #${generatedReceipt?.receipt_no} sent via WhatsApp to parent's registered mobile!`
+    const cleanPhone = (selectedStudent?.guardian_phone || "").replace(/[^0-9]/g, "");
+    if (!cleanPhone) {
+      setNotificationToast("No parent phone number found for this student. Print or download the receipt instead.");
+      setTimeout(() => setNotificationToast(null), 5000);
+      return;
+    }
+    const msg = encodeURIComponent(
+      `Dear Parent, official fee receipt ${generatedReceipt?.receipt_no || ""} for ${selectedStudent?.name || ""} (Amount: ${formatPaise(
+        generatedReceipt?.total_paise || 0
+      )}) has been issued on ${paymentDate}. - ${school?.name || "School Accounts"}`
     );
-    setTimeout(() => setNotificationToast(null), 4000);
+    window.open(`https://wa.me/${cleanPhone}?text=${msg}`, "_blank");
   };
 
   const handleCollectAnother = () => {
@@ -787,8 +913,12 @@ export function useCollectFeeDrawer({
     invoiceLoadError,
     handleRetryLoadInvoices,
     selectedInvoicesTotalPaise,
+    previousYearOutstandingPaise,
+    currentYearOutstandingPaise,
+    totalStudentOutstandingPaise,
     toggleInvoice,
     selectAllInvoices,
+    autoAllocateOldestFirst,
     deselectAllInvoices,
     amountRupees,
     setAmountRupees,
@@ -796,6 +926,12 @@ export function useCollectFeeDrawer({
     isAdvancePayment,
     setIsAdvancePayment,
     handleToggleAdvancePayment,
+    availableAdvanceCreditPaise,
+    applyAdvanceCredit,
+    setApplyAdvanceCredit: handleToggleApplyAdvanceCredit,
+    appliedAdvanceCreditPaise,
+    allowAdvance,
+    isBusinessDateClosed,
     paymentMethod,
     setPaymentMethod,
     referenceNo,

@@ -88,6 +88,12 @@ export const StudentAdmissionWizard: React.FC = () => {
   const queryStudentId = searchParams.get("studentId") || searchParams.get("id");
   const studentId = routeStudentId || queryStudentId || null;
   const isEditMode = Boolean(studentId);
+  const queryEnquiryId = searchParams.get("enquiryId");
+  const queryStudentName = searchParams.get("studentName") || "";
+  const queryParentName = searchParams.get("parentName") || "";
+  const queryPhone = searchParams.get("phone") || "";
+  const queryEmail = searchParams.get("email") || "";
+  const queryClassGrade = searchParams.get("classGrade") || "";
 
   const stepQueryParam = searchParams.get("step") || searchParams.get("section");
   const initialStep = resolveWizardStep(stepQueryParam);
@@ -171,6 +177,41 @@ export const StudentAdmissionWizard: React.FC = () => {
       isMounted = false;
     };
   }, [schoolId, payload.step3_academic.academic_year_id]);
+
+  // Pre-fill Admission Wizard cleanly when launched from a Website Admission Enquiry
+  useEffect(() => {
+    if (!queryEnquiryId || isEditMode) return;
+    const parts = queryStudentName.trim().split(/\s+/).filter(Boolean);
+    const firstName = parts[0] || "";
+    const lastName = parts.length > 1 ? parts.slice(1).join(" ") : "";
+    const matchedClass = classes.find(
+      (c) =>
+        c.name.toLowerCase() === queryClassGrade.toLowerCase() ||
+        c.name.toLowerCase().includes(queryClassGrade.toLowerCase().replace("class ", ""))
+    );
+
+    setPayload((prev) => ({
+      ...prev,
+      step1_basic: {
+        ...prev.step1_basic,
+        first_name: prev.step1_basic.first_name || firstName,
+        last_name: prev.step1_basic.last_name || lastName,
+      },
+      step2_guardian: {
+        ...prev.step2_guardian,
+        father: {
+          ...prev.step2_guardian.father,
+          full_name: prev.step2_guardian.father.full_name || queryParentName,
+          phone: prev.step2_guardian.father.phone || queryPhone,
+          email: (prev.step2_guardian.father as any).email || queryEmail || undefined,
+        },
+      },
+      step3_academic: {
+        ...prev.step3_academic,
+        class_id: prev.step3_academic.class_id || matchedClass?.id || "",
+      },
+    }));
+  }, [queryEnquiryId, isEditMode, queryStudentName, queryParentName, queryPhone, queryEmail, queryClassGrade, classes]);
 
   // Load fee structures for name resolution in preview
   useEffect(() => {
@@ -405,6 +446,18 @@ export const StudentAdmissionWizard: React.FC = () => {
       }
     }
 
+    if (step === 8) {
+      const bal = Number(payload.step8_fee?.previous_year_balance_rupees ?? 0);
+      if (Number.isNaN(bal) || bal < 0) {
+        errs.previous_year_balance = "Previous year balance cannot be negative";
+      } else if (Math.abs(bal * 100 - Math.round(bal * 100)) > 1e-4) {
+        errs.previous_year_balance = "Amount can have at most two decimal places";
+      }
+      if (bal > 0 && !payload.step8_fee?.previous_academic_year_label?.trim()) {
+        errs.previous_academic_year = "Please select or enter the previous academic year for this balance";
+      }
+    }
+
     return errs;
   }, [payload]);
 
@@ -521,6 +574,16 @@ export const StudentAdmissionWizard: React.FC = () => {
         if (res.student) {
           setAdmittedStudent(res.student);
           await deleteStudentDraft(schoolId, user.id);
+          if (queryEnquiryId) {
+            import("../../../../lib/websiteApi")
+              .then(({ websiteApiRequest }) =>
+                websiteApiRequest(`/enquiries/${queryEnquiryId}/complete-conversion`, {
+                  method: "POST",
+                  body: { studentId: res.student!.id },
+                })
+              )
+              .catch(() => {});
+          }
         } else {
           setSubmissionError(res.error || "Failed to admit student. Please review inputs and try again.");
         }
@@ -875,7 +938,9 @@ export const StudentAdmissionWizard: React.FC = () => {
               academicYearId={payload.step3_academic.academic_year_id}
               fee={payload.step8_fee}
               isRte={payload.step3_academic.is_rte}
+              isEditMode={isEditMode}
               className={selectedClass?.name}
+              errors={stepErrors}
               onChange={(f) => setPayload((p) => ({ ...p, step8_fee: { ...p.step8_fee!, ...f } }))}
               onFeeStructuresLoaded={(structures) => setFeeStructures(structures)}
             />

@@ -45,14 +45,19 @@ export async function runLedgerIntegrityCheck(
   if (isSupabaseConfigured) {
     // In Supabase mode: query aggregates
     try {
-      const { data: duesData } = await supabase.from("student_dues")
-        .select("student_id, net_paise, paid_paise")
-        .eq("school_id", schoolId).eq("academic_year_id", yearId)
-        .not("status", "in", "(cancelled,carried_forward,waived)");
-
-      const { data: ledgerData } = await supabase.from("fee_ledger")
-        .select("student_id, amount_paise")
-        .eq("school_id", schoolId).eq("academic_year_id", yearId);
+      const [{ data: duesData }, { data: ledgerData }, { data: creditsData }] = await Promise.all([
+        supabase.from("student_dues")
+          .select("student_id, net_paise, paid_paise")
+          .eq("school_id", schoolId).eq("academic_year_id", yearId)
+          .not("status", "in", "(cancelled,carried_forward,waived)"),
+        supabase.from("fee_ledger")
+          .select("student_id, amount_paise")
+          .eq("school_id", schoolId).eq("academic_year_id", yearId),
+        supabase.from("fee_credits")
+          .select("student_id, remaining_paise")
+          .eq("school_id", schoolId).eq("academic_year_id", yearId)
+          .gt("remaining_paise", 0),
+      ]);
 
       if (!duesData || !ledgerData) return report;
 
@@ -62,16 +67,22 @@ export async function runLedgerIntegrityCheck(
         duesBalance[row.student_id] = (duesBalance[row.student_id] ?? 0) + (row.net_paise - row.paid_paise);
       }
 
+      // Aggregate remaining advance credits per student (advance deposits reduce ledger net without reducing due balance)
+      const creditRem: Record<string, number> = {};
+      for (const row of (creditsData || []) as any[]) {
+        creditRem[row.student_id] = (creditRem[row.student_id] ?? 0) + (row.remaining_paise || 0);
+      }
+
       // Aggregate ledger net per student (positive = owes, negative = paid)
       const ledgerNet: Record<string, number> = {};
       for (const row of ledgerData as any[]) {
         ledgerNet[row.student_id] = (ledgerNet[row.student_id] ?? 0) + row.amount_paise;
       }
 
-      const allStudents = new Set([...Object.keys(duesBalance), ...Object.keys(ledgerNet)]);
+      const allStudents = new Set([...Object.keys(duesBalance), ...Object.keys(ledgerNet), ...Object.keys(creditRem)]);
       for await (const studentId of allStudents) {
         report.checked++;
-        const db = duesBalance[studentId] ?? 0;
+        const db = (duesBalance[studentId] ?? 0) - (creditRem[studentId] ?? 0);
         const ln = ledgerNet[studentId] ?? 0;
         if (Math.abs(db - ln) > 0) {
           report.mismatches++;
@@ -82,7 +93,7 @@ export async function runLedgerIntegrityCheck(
             due_id: null, receipt_id: null,
             entry_type: "adjustment",
             amount_paise: 0,
-            note: `INTEGRITY ALERT: dues_balance=${db} ledger_net=${ln} diff=${db - ln} date=${today}`,
+            note: `INTEGRITY ALERT: net_position=${db} ledger_net=${ln} diff=${db - ln} date=${today}`,
             created_by: null, created_at: now(),
           });
         }

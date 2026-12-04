@@ -152,7 +152,7 @@ async function runTestSuite() {
       net_paise: 300000,    // ₹3,000
       paid_paise: 100000,   // ₹1,000 paid
       balance_paise: 200000, // ₹2,000 balance
-      due_date: "2026-11-10",
+      due_date: new Date(Date.now() + 5 * 86400000).toISOString().split("T")[0],
       status: "partial",
       source: "structure",
       created_at: new Date().toISOString(),
@@ -173,7 +173,7 @@ async function runTestSuite() {
       net_paise: 150000,    // ₹1,500
       paid_paise: 0,
       balance_paise: 150000, // ₹1,500 balance
-      due_date: "2026-12-10",
+      due_date: new Date(Date.now() + 35 * 86400000).toISOString().split("T")[0],
       status: "pending",
       source: "structure",
       created_at: new Date().toISOString(),

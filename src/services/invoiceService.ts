@@ -606,8 +606,8 @@ export async function getInvoiceById(
     (inv) => inv.id === invoiceId || inv.invoice_no === invoiceId || inv.invoice_no.toLowerCase() === invoiceId.toLowerCase()
   );
 
-  // Fallback for sample reference invoice INV-2025-00123 if directly queried or in demo mode
-  if (!found && (invoiceId === "INV-2025-00123" || invoiceId === "sample-invoice" || invoices.length === 0)) {
+  // Fallback for explicit reference sample invoice ONLY in offline/demo mode (never for missing production invoices)
+  if (!found && !isSupabaseConfigured && (invoiceId === "INV-2025-00123" || invoiceId === "sample-invoice")) {
     found = {
       id: "inv_demo_aarav_oct_2025",
       invoice_no: "INV-2025-00123",
@@ -729,9 +729,9 @@ export async function getInvoiceById(
     previous_dues_paise: found.previous_dues_paise !== undefined ? found.previous_dues_paise : prevDues,
     overdue_paise: found.overdue_paise !== undefined ? found.overdue_paise : overdues,
     current_student_balance_paise: found.current_student_balance_paise !== undefined ? found.current_student_balance_paise : studentAccountBalance,
-    payment_mode: found.payment_mode || (latestPayment ? latestPayment.payment_mode : "UPI"),
-    transaction_id: found.transaction_id || (latestPayment ? latestPayment.receipt_no : "1234567890"),
-    payment_date: found.payment_date || (latestPayment ? latestPayment.receipt_date : found.invoice_date),
+    payment_mode: found.payment_mode || (latestPayment ? latestPayment.payment_mode : undefined),
+    transaction_id: found.transaction_id || (latestPayment ? latestPayment.receipt_no : undefined),
+    payment_date: found.payment_date || (latestPayment ? latestPayment.receipt_date : undefined),
   };
 
   return { invoice: enrichedInvoice };
@@ -1029,13 +1029,50 @@ export async function cancelInvoice(
 }
 
 /**
- * 6. Send Invoice to Parent (WhatsApp / SMS notification integration)
+ * 6. Update Invoice Due Date (persisted directly to student_dues)
+ */
+export async function updateInvoiceDueDate(
+  schoolId: string,
+  dueIds: string[],
+  dueDate: string
+): Promise<{ success: boolean; error?: string }> {
+  if (!schoolId || dueIds.length === 0 || !dueDate) {
+    return { success: false, error: "Valid due date and invoice line items are required." };
+  }
+  const nowStr = new Date().toISOString();
+  try {
+    if (isSupabaseConfigured) {
+      const { error } = await supabase
+        .from("student_dues")
+        .update({ due_date: dueDate, updated_at: nowStr })
+        .in("id", dueIds)
+        .eq("school_id", schoolId)
+        .neq("status", "cancelled");
+      if (error) {
+        return { success: false, error: error.message || "Failed to update due date." };
+      }
+    } else {
+      const allDues = lsGet<StudentDue>(`myzkool_student_dues_${schoolId}`);
+      const idSet = new Set(dueIds);
+      lsSet(
+        `myzkool_student_dues_${schoolId}`,
+        allDues.map((d) => (idSet.has(d.id) && d.status !== "cancelled" ? { ...d, due_date: dueDate, updated_at: nowStr } : d))
+      );
+    }
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Failed to update invoice due date." };
+  }
+}
+
+/**
+ * 7. Build Official WhatsApp Invoice Share Link
  */
 export async function sendInvoiceToParent(
   schoolId: string,
   invoiceId: string,
-  channel: "whatsapp" | "sms" = "whatsapp"
-): Promise<{ success: boolean; message: string; error?: string }> {
+  _channel: "whatsapp" | "sms" = "whatsapp"
+): Promise<{ success: boolean; message: string; whatsappUrl?: string; error?: string }> {
   try {
     const { invoice, error } = await getInvoiceById(schoolId, invoiceId);
     if (error || !invoice) {
@@ -1049,17 +1086,22 @@ export async function sendInvoiceToParent(
     const formattedAmount = (invoice.balance_paise / 100).toLocaleString("en-IN", {
       minimumFractionDigits: 2,
     });
+    const cleanPhone = invoice.guardian_phone.replace(/[^0-9]/g, "");
+    if (!cleanPhone) {
+      return { success: false, message: "", error: "Guardian phone number is invalid." };
+    }
 
-    const msg = `Dear Parent, fee invoice ${invoice.invoice_no} for ${invoice.student_name} (${invoice.class_name}) of ₹${formattedAmount} is due by ${invoice.due_date}. Please pay online or at the school fee counter. - MyZkool`;
-
-    console.log(`[DISPATCH] ${channel.toUpperCase()} to ${invoice.guardian_phone}: "${msg}"`);
+    const msg = encodeURIComponent(
+      `Dear Parent, fee invoice ${invoice.invoice_no} for ${invoice.student_name} (${invoice.class_name}) of ₹${formattedAmount} is due by ${invoice.due_date}. Please clear the due via online link or school counter.`
+    );
 
     return {
       success: true,
-      message: `Invoice dispatched to parent on WhatsApp (${invoice.guardian_phone}).`,
+      whatsappUrl: `https://wa.me/${cleanPhone}?text=${msg}`,
+      message: `Prepared WhatsApp message for ${invoice.guardian_phone}.`,
     };
   } catch (err: any) {
-    return { success: false, message: "", error: err.message || "Failed to send invoice." };
+    return { success: false, message: "", error: err.message || "Failed to prepare parent message." };
   }
 }
 
@@ -1194,18 +1236,31 @@ export async function getStudentInvoiceFormData(
 }> {
   try {
     const todayStr = getTodayIST();
-    const effectiveYearId = yearId || "year-2025-2026";
+    let effectiveYearId = yearId || "";
+    if (!effectiveYearId && isSupabaseConfigured) {
+      const { data: ayRow } = await supabase
+        .from("academic_years")
+        .select("id")
+        .eq("school_id", schoolId)
+        .eq("is_current", true)
+        .maybeSingle();
+      effectiveYearId = ayRow?.id || "";
+    }
+    if (!effectiveYearId && !isSupabaseConfigured) {
+      effectiveYearId = "year-2025-2026";
+    }
 
     // 1. Fetch Terms
     let terms: FeeTerm[] = [];
     if (isSupabaseConfigured) {
-      const { data } = await supabase.from("fee_terms").select("*").eq("school_id", schoolId);
+      let tQ = supabase.from("fee_terms").select("*").eq("school_id", schoolId);
+      if (effectiveYearId) tQ = tQ.eq("academic_year_id", effectiveYearId);
+      const { data } = await tQ.order("sort_order", { ascending: true });
       terms = (data || []) as FeeTerm[];
-    }
-    if (terms.length === 0) {
+    } else {
       terms = lsGet<FeeTerm>(`myzkool_fee_terms_${schoolId}`);
       if (terms.length === 0) {
-        // Default standard terms matching school quarters
+        // Default standard terms for offline demo mode only
         terms = [
           { id: "term-apr-2026", school_id: schoolId, academic_year_id: effectiveYearId, name: "Apr 2026", due_date: "2026-04-10", period_start: "2026-04-01", period_end: "2026-06-30", sort_order: 1, late_grace_days: 0, created_at: todayStr, updated_at: todayStr },
           { id: "term-jul-2026", school_id: schoolId, academic_year_id: effectiveYearId, name: "Jul 2026", due_date: "2026-07-10", period_start: "2026-07-01", period_end: "2026-09-30", sort_order: 2, late_grace_days: 0, created_at: todayStr, updated_at: todayStr },
@@ -1266,7 +1321,7 @@ export async function getStudentInvoiceFormData(
         .neq("status", "cancelled");
       existingDues = (data || []) as StudentDue[];
     }
-    if (existingDues.length === 0) {
+    if (!isSupabaseConfigured) {
       existingDues = lsGet<StudentDue>(`myzkool_student_dues_${schoolId}`).filter(
         (d) => d.student_id === studentId && d.status !== "cancelled"
       );
@@ -1336,16 +1391,18 @@ export async function createSingleStudentInvoice(
     // Check duplicate invoice for this student and term
     let existingDues: StudentDue[] = [];
     if (isSupabaseConfigured) {
-      const { data } = await supabase
+      const { data, error: dupErr } = await supabase
         .from("student_dues")
         .select("id")
         .eq("school_id", schoolId)
         .eq("student_id", input.studentId)
         .eq("term_id", input.termId)
         .neq("status", "cancelled");
+      if (dupErr) {
+        return { success: false, error: `Failed to verify existing invoices: ${dupErr.message}` };
+      }
       existingDues = (data || []) as StudentDue[];
-    }
-    if (existingDues.length === 0) {
+    } else {
       existingDues = lsGet<StudentDue>(`myzkool_student_dues_${schoolId}`).filter(
         (d) => d.student_id === input.studentId && d.term_id === input.termId && d.status !== "cancelled"
       );
@@ -1358,10 +1415,48 @@ export async function createSingleStudentInvoice(
       };
     }
 
-    // Determine sequence number
-    const allExisting = lsGet<StudentDue>(`myzkool_student_dues_${schoolId}`);
-    const nextSeq = Math.max(1, allExisting.length + 1);
-    const invoiceNo = `INV-2026-${String(nextSeq).padStart(3, "0")}`;
+    // Resolve academic year ID & atomic invoice number cleanly
+    let effectiveAcademicYearId = input.academicYearId;
+    let yearLabel = String(new Date().getFullYear());
+    if (isSupabaseConfigured) {
+      const { data: ayRows } = await supabase
+        .from("academic_years")
+        .select("id, label, is_current")
+        .eq("school_id", schoolId)
+        .order("start_year", { ascending: false });
+      const matchedAy =
+        (ayRows || []).find((a: any) => a.id === effectiveAcademicYearId) ||
+        (ayRows || []).find((a: any) => a.is_current) ||
+        (ayRows || [])[0];
+      if (!effectiveAcademicYearId && matchedAy?.id) {
+        effectiveAcademicYearId = matchedAy.id;
+      }
+      if (matchedAy?.label) {
+        yearLabel = matchedAy.label;
+      }
+    } else if (!effectiveAcademicYearId) {
+      effectiveAcademicYearId = "year-2025-2026";
+    }
+
+    let invoiceNo: string;
+    if (isSupabaseConfigured && effectiveAcademicYearId) {
+      const { data: rpcNo, error: rpcErr } = await supabase.rpc("next_invoice_no", {
+        p_school_id: schoolId,
+        p_academic_year_id: effectiveAcademicYearId,
+        p_prefix: "INV",
+        p_year_label: yearLabel,
+      });
+      if (!rpcErr && typeof rpcNo === "string" && rpcNo.length > 0) {
+        invoiceNo = rpcNo;
+      } else {
+        const cleanY = yearLabel.replace(/[^0-9]/g, "").slice(0, 4) || String(new Date().getFullYear());
+        invoiceNo = `INV-${cleanY}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+      }
+    } else {
+      const allExisting = lsGet<StudentDue>(`myzkool_student_dues_${schoolId}`);
+      const nextSeq = Math.max(1, allExisting.length + 1);
+      invoiceNo = `INV-${yearLabel.replace(/[^0-9]/g, "").slice(0, 4) || "2026"}-${String(nextSeq).padStart(3, "0")}`;
+    }
 
     const totalGrossPaise = input.feeComponents.reduce((s, c) => s + c.amount_paise, 0);
     const concessionPaise = input.concessionPaise || 0;
@@ -1371,7 +1466,7 @@ export async function createSingleStudentInvoice(
     const createdDues: StudentDue[] = [];
 
     for (const comp of input.feeComponents) {
-      const dueId = `due_${crypto.randomUUID()}`;
+      const dueId = crypto.randomUUID();
       // Distribute concession proportionately or attach to tuition
       let compConcession = 0;
       if (concessionPaise > 0 && totalGrossPaise > 0) {
@@ -1383,7 +1478,7 @@ export async function createSingleStudentInvoice(
         id: dueId,
         school_id: schoolId,
         student_id: input.studentId,
-        academic_year_id: input.academicYearId || "year-2025-2026",
+        academic_year_id: effectiveAcademicYearId,
         fee_head_id: comp.fee_head_id || (comp.is_transport ? "head-transport" : "head-tuition"),
         term_id: input.termId,
         source: comp.is_transport ? "transport" : "structure",
@@ -1406,68 +1501,65 @@ export async function createSingleStudentInvoice(
     }
 
     if (isSupabaseConfigured) {
-      try {
-        await supabase.from("student_dues").insert(createdDues);
-        // Record ledger rows
-        for await (const d of createdDues) {
-          await supabase.from("fee_ledger").insert({
-            id: crypto.randomUUID(),
-            school_id: schoolId,
-            student_id: input.studentId,
-            academic_year_id: input.academicYearId || "year-2025-2026",
-            due_id: d.id,
-            receipt_id: null,
-            entry_type: "due_created",
-            amount_paise: d.net_paise,
-            note: `Invoice ${invoiceNo} generated for ${input.billingPeriod}`,
-            created_by: actorId || null,
-            created_at: nowStr,
-          });
-        }
-      } catch (dbErr) {
-        console.warn("Supabase insert single invoice failed, caching locally:", dbErr);
+      const { error: insErr } = await supabase.from("student_dues").insert(createdDues);
+      if (insErr) {
+        return { success: false, error: `Failed to create invoice dues: ${insErr.message}` };
       }
+      const ledgerRows = createdDues.map((d) => ({
+        id: crypto.randomUUID(),
+        school_id: schoolId,
+        student_id: input.studentId,
+        academic_year_id: effectiveAcademicYearId,
+        due_id: d.id,
+        receipt_id: null,
+        entry_type: "due_created",
+        amount_paise: d.net_paise,
+        note: `Invoice ${invoiceNo} generated for ${input.billingPeriod}`,
+        created_by: actorId || null,
+        created_at: nowStr,
+      }));
+      const { error: ledErr } = await supabase.from("fee_ledger").insert(ledgerRows);
+      if (ledErr) {
+        return { success: false, error: `Dues created but ledger entry failed: ${ledErr.message}` };
+      }
+    } else {
+      const currentCached = lsGet<StudentDue>(`myzkool_student_dues_${schoolId}`);
+      lsSet(`myzkool_student_dues_${schoolId}`, [...currentCached, ...createdDues]);
+
+      const currentLedger = lsGet<any>(`myzkool_fee_ledger_${schoolId}`);
+      const newLedgerEntries = createdDues.map((d) => ({
+        id: crypto.randomUUID(),
+        school_id: schoolId,
+        student_id: input.studentId,
+        academic_year_id: effectiveAcademicYearId,
+        due_id: d.id,
+        receipt_id: null,
+        entry_type: "due_created",
+        amount_paise: d.net_paise,
+        note: `Invoice ${invoiceNo} generated for ${input.billingPeriod}`,
+        created_by: actorId || null,
+        created_at: nowStr,
+      }));
+      lsSet(`myzkool_fee_ledger_${schoolId}`, [...currentLedger, ...newLedgerEntries]);
+
+      const invMapKey = `myzkool_invoice_no_map_${schoolId}`;
+      const invMap = lsGetMap<string>(invMapKey);
+      const invoiceKey = `inv_${input.studentId}_${input.termId}_${effectiveAcademicYearId}`;
+      invMap[invoiceKey] = invoiceNo;
+      lsSetMap(invMapKey, invMap);
     }
-
-    // Always persist to local cache as well
-    const currentCached = lsGet<StudentDue>(`myzkool_student_dues_${schoolId}`);
-    lsSet(`myzkool_student_dues_${schoolId}`, [...currentCached, ...createdDues]);
-
-    // Ledger cache
-    const currentLedger = lsGet<any>(`myzkool_fee_ledger_${schoolId}`);
-    const newLedgerEntries = createdDues.map((d) => ({
-      id: crypto.randomUUID(),
-      school_id: schoolId,
-      student_id: input.studentId,
-      academic_year_id: input.academicYearId || "year-2025-2026",
-      due_id: d.id,
-      receipt_id: null,
-      entry_type: "due_created",
-      amount_paise: d.net_paise,
-      note: `Invoice ${invoiceNo} generated for ${input.billingPeriod}`,
-      created_by: actorId || null,
-      created_at: nowStr,
-    }));
-    lsSet(`myzkool_fee_ledger_${schoolId}`, [...currentLedger, ...newLedgerEntries]);
-
-    // Persist invoice number mapping
-    const invMapKey = `myzkool_invoice_no_map_${schoolId}`;
-    const invMap = lsGetMap<string>(invMapKey);
-    const invoiceKey = `inv_${input.studentId}_${input.termId}_${input.academicYearId}`;
-    invMap[invoiceKey] = invoiceNo;
-    lsSetMap(invMapKey, invMap);
 
     // Construct return invoice
     const invRes = await getInvoiceById(schoolId, invoiceNo);
     const invoice = invRes.invoice || {
-      id: `inv_${input.studentId}_${input.termId}_${input.academicYearId}`,
+      id: `inv_${input.studentId}_${input.termId}_${effectiveAcademicYearId}`,
       invoice_no: invoiceNo,
       school_id: schoolId,
-      academic_year_id: input.academicYearId || "year-2025-2026",
+      academic_year_id: effectiveAcademicYearId,
       student_id: input.studentId,
       student_name: "Student",
-      admission_no: "ADM",
-      class_name: "Class 10-A",
+      admission_no: "—",
+      class_name: "—",
       term_id: input.termId,
       billing_period: input.billingPeriod,
       invoice_date: input.invoiceDate || todayStr,

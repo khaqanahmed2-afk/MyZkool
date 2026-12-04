@@ -32,13 +32,19 @@ export interface LateFeeJobReport {
   job_date: string;
 }
 
+function getTodayIST(date: Date = new Date()): string {
+  return date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
 export async function runLateFeeJob(
   schoolId: string,
   academicYearId: string,
   asOfDateStr?: string
 ): Promise<LateFeeJobReport> {
   const asOfDate = asOfDateStr ? new Date(asOfDateStr) : new Date();
-  const dateKey = asOfDate.toISOString().split("T")[0];
+  const dateKey = asOfDateStr && /^\d{4}-\d{2}-\d{2}$/.test(asOfDateStr)
+    ? asOfDateStr
+    : getTodayIST(asOfDate);
 
   // 1. Ensure system head for Late fee exists
   await ensureSystemHeads(schoolId);
@@ -113,9 +119,9 @@ export async function runLateFeeJob(
     if (feePaise <= 0) continue;
 
     // Check if an existing late fee due exists for this parent due
-    const existingLateFee = dues.find(d => 
-      d.source === "late_fee" && 
-      (d as any).parent_due_id === parent.id
+    const existingLateFee = dues.find(d =>
+      d.source === "late_fee" &&
+      (d.source_ref === parent.id || (d as any).parent_due_id === parent.id)
     );
 
     if (existingLateFee) {
@@ -131,12 +137,48 @@ export async function runLateFeeJob(
         existingLateFee.net_paise = Math.max(0, feePaise - existingLateFee.concession_paise);
         existingLateFee.balance_paise = Math.max(0, existingLateFee.net_paise - existingLateFee.paid_paise);
         existingLateFee.updated_at = new Date().toISOString();
+
+        if (isSupabaseConfigured) {
+          const { error: updErr } = await supabase
+            .from("student_dues")
+            .update({
+              gross_paise: existingLateFee.gross_paise,
+              net_paise: existingLateFee.net_paise,
+              balance_paise: existingLateFee.balance_paise,
+              updated_at: existingLateFee.updated_at,
+            })
+            .eq("school_id", schoolId)
+            .eq("id", existingLateFee.id);
+          if (updErr) {
+            throw new Error(`Failed to update late fee due ${existingLateFee.id}: ${updErr.message}`);
+          }
+          if (diff !== 0) {
+            const { error: ledErr } = await supabase.from("fee_ledger").insert({
+              id: crypto.randomUUID(),
+              school_id: schoolId,
+              student_id: parent.student_id,
+              academic_year_id: academicYearId,
+              entry_type: "late_fee",
+              amount_paise: diff,
+              receipt_id: null,
+              due_id: existingLateFee.id,
+              note: `Late fee updated for ${parent.description || "due"} (${daysLate} days overdue)`,
+              created_by: null,
+              created_at: new Date().toISOString(),
+            });
+            if (ledErr) {
+              throw new Error(`Failed to record late fee adjustment ledger entry: ${ledErr.message}`);
+            }
+          }
+        }
+
         updatedCount++;
         totalPaise += diff;
       }
     } else {
-      // Create new late fee due linked to parent
-      const newLateDue: StudentDue & { parent_due_id?: string } = {
+      // Create new late fee due linked to parent via source_ref (and parent_due_id alias in memory)
+      const nowIso = new Date().toISOString();
+      const newLateDue: StudentDue = {
         id: crypto.randomUUID(),
         school_id: schoolId,
         student_id: parent.student_id,
@@ -144,8 +186,8 @@ export async function runLateFeeJob(
         fee_head_id: lateFeeHead ? lateFeeHead.id : parent.fee_head_id,
         term_id: parent.term_id,
         source: "late_fee",
-        parent_due_id: parent.id,
-        description: `Late fee for ${parent.description || 'Due'}`,
+        source_ref: parent.id,
+        description: `Late fee for ${parent.description || "Due"}`,
         gross_paise: feePaise,
         concession_paise: 0,
         net_paise: feePaise,
@@ -153,15 +195,10 @@ export async function runLateFeeJob(
         balance_paise: feePaise,
         due_date: dateKey,
         status: "pending",
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: nowIso,
+        updated_at: nowIso,
       };
 
-      dues.push(newLateDue);
-      createdCount++;
-      totalPaise += feePaise;
-
-      // Write ledger due_created row
       const ledgerEntry: FeeLedgerEntry = {
         id: crypto.randomUUID(),
         school_id: schoolId,
@@ -171,16 +208,29 @@ export async function runLateFeeJob(
         amount_paise: feePaise,
         receipt_id: null,
         due_id: newLateDue.id,
-        note: `Late fee assessed for ${parent.description || 'due'} (${daysLate} days overdue)`,
+        note: `Late fee assessed for ${parent.description || "due"} (${daysLate} days overdue)`,
         created_by: null,
-        created_at: new Date().toISOString(),
+        created_at: nowIso,
       };
 
-      if (!isSupabaseConfigured) {
+      if (isSupabaseConfigured) {
+        const { error: insErr } = await supabase.from("student_dues").insert(newLateDue);
+        if (insErr) {
+          throw new Error(`Failed to persist late fee due: ${insErr.message}`);
+        }
+        const { error: ledErr } = await supabase.from("fee_ledger").insert(ledgerEntry);
+        if (ledErr) {
+          throw new Error(`Failed to persist late fee ledger entry: ${ledErr.message}`);
+        }
+      } else {
         const ledger = lsGet<FeeLedgerEntry>(`myzkool_fee_ledger_${schoolId}`);
         ledger.push(ledgerEntry);
         lsSet(`myzkool_fee_ledger_${schoolId}`, ledger);
       }
+
+      dues.push(newLateDue);
+      createdCount++;
+      totalPaise += feePaise;
     }
   }
 
@@ -215,7 +265,13 @@ export async function waiveLateFee(
   let allDues: StudentDue[] = [];
 
   if (isSupabaseConfigured) {
-    const { data } = await supabase.from("student_dues").select("*").eq("id", dueId).single();
+    const { data, error: fetchErr } = await supabase
+      .from("student_dues")
+      .select("*")
+      .eq("school_id", schoolId)
+      .eq("id", dueId)
+      .single();
+    if (fetchErr) return { success: false, waived_paise: 0, error: fetchErr.message };
     due = data as any;
   } else {
     allDues = lsGet<StudentDue>(`myzkool_student_dues_${schoolId}`);
@@ -248,7 +304,26 @@ export async function waiveLateFee(
     created_at: new Date().toISOString(),
   };
 
-  if (!isSupabaseConfigured) {
+  if (isSupabaseConfigured) {
+    const { error: updErr } = await supabase
+      .from("student_dues")
+      .update({
+        concession_paise: due.concession_paise,
+        net_paise: due.net_paise,
+        balance_paise: 0,
+        status: "waived",
+        updated_at: due.updated_at,
+      })
+      .eq("school_id", schoolId)
+      .eq("id", due.id);
+    if (updErr) {
+      return { success: false, waived_paise: 0, error: updErr.message };
+    }
+    const { error: ledErr } = await supabase.from("fee_ledger").insert(ledgerEntry);
+    if (ledErr) {
+      return { success: false, waived_paise: 0, error: ledErr.message };
+    }
+  } else {
     lsSet(`myzkool_student_dues_${schoolId}`, allDues);
     const ledger = lsGet<FeeLedgerEntry>(`myzkool_fee_ledger_${schoolId}`);
     ledger.push(ledgerEntry);

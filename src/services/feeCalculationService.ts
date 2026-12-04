@@ -927,10 +927,12 @@ export function computeAuthoritativeFinancialSummary(
     asOfDateStr = getTodayIST(),
   } = params;
 
-  // 1. Map advance credits per student
+  // 1. Map advance credits per student (scoped to target academic year when provided)
   const creditsMap = new Map<string, number>();
   let totalAdvanceCreditsPaise = 0;
   for (const c of credits) {
+    const creditAyId = (c as any).academic_year_id;
+    if (academicYearId && creditAyId && creditAyId !== academicYearId) continue;
     const rem = Number(c.remaining_paise) || 0;
     if (rem > 0) {
       totalAdvanceCreditsPaise += rem;
@@ -938,9 +940,9 @@ export function computeAuthoritativeFinancialSummary(
     }
   }
 
-  // 2. Filter active (non-cancelled, non-waived) dues for target academic year
+  // 2. Filter non-cancelled dues for target academic year (waived dues still contribute to Gross & Concessions)
   const activeDues = dues.filter((d) => {
-    if (d.status === "cancelled" || d.status === "waived") return false;
+    if (d.status === "cancelled") return false;
     if (academicYearId && d.academic_year_id && d.academic_year_id !== academicYearId) return false;
     return true;
   });
@@ -999,10 +1001,15 @@ export function computeAuthoritativeFinancialSummary(
 
     for (const d of sDues) {
       const gross = Number(d.gross_paise || (d.net_paise + (d.concession_paise || 0)) || 0);
-      const concession = Number(d.concession_paise || 0);
-      const net = Number(d.net_paise !== undefined ? d.net_paise : Math.max(0, gross - concession));
+      const isWaived = d.status === "waived";
+      const concession = isWaived
+        ? Number(d.concession_paise || Math.max(0, gross - Number(d.net_paise || 0)))
+        : Number(d.concession_paise || 0);
+      const net = isWaived
+        ? 0
+        : Number(d.net_paise !== undefined ? d.net_paise : Math.max(0, gross - concession));
       const paid = Number(d.paid_paise || 0);
-      const balance = Math.max(0, net - paid);
+      const balance = isWaived ? 0 : Math.max(0, net - paid);
 
       sGross += gross;
       sConcession += concession;

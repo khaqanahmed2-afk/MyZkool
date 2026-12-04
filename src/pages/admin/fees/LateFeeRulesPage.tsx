@@ -1,7 +1,11 @@
 import React, { useEffect, useState, useCallback } from "react";
-import { Plus, Edit2, Loader2, AlertCircle, Clock } from "lucide-react";
+import { Plus, Edit2, Loader2, AlertCircle, Clock, Trash2, Power } from "lucide-react";
 import {
-  getLateFeeRules, createLateFeeRule, describeLateFeeRule,
+  getLateFeeRules,
+  createLateFeeRule,
+  updateLateFeeRule,
+  deleteLateFeeRule,
+  describeLateFeeRule,
 } from "../../../services/feeSetupService";
 import type { LateFeeRule, LateFeeRuleInput, LateFeeMethod } from "../../../types/fees";
 import { useAuth } from "../../../hooks/useAuth";
@@ -55,6 +59,19 @@ export default function LateFeeRulesPage() {
     setDrawer({ open: true });
   }
 
+  function openEdit(rule: LateFeeRule) {
+    setForm({
+      name: rule.name,
+      fee_head_ids: rule.fee_head_ids ?? null,
+      method: rule.method,
+      value: rule.value,
+      grace_days: rule.grace_days ?? 0,
+      max_cap_paise: rule.max_cap_paise ?? undefined,
+    });
+    setFormError(null);
+    setDrawer({ open: true, rule });
+  }
+
   /** Live preview of a rule */
   function previewRule(f: LateFeeRuleInput): string {
     if (!f.value || f.value <= 0) return "Enter a value to see the description.";
@@ -72,13 +89,41 @@ export default function LateFeeRulesPage() {
     if (!activeSchoolId) { setFormError("School ID missing."); return; }
     setSaving(true);
     try {
-      const { error: e } = await createLateFeeRule(activeSchoolId, form);
-      if (e) { setFormError(e); return; }
+      if (drawer.rule) {
+        const { error: e } = await updateLateFeeRule(activeSchoolId, drawer.rule.id, form);
+        if (e) { setFormError(e); return; }
+      } else {
+        const { error: e } = await createLateFeeRule(activeSchoolId, form);
+        if (e) { setFormError(e); return; }
+      }
       await load();
       setDrawer({ open: false });
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleToggleActive(rule: LateFeeRule) {
+    if (!activeSchoolId) return;
+    const { error: e } = await updateLateFeeRule(activeSchoolId, rule.id, { is_active: !rule.is_active });
+    if (e) {
+      setError(e);
+      return;
+    }
+    await load();
+  }
+
+  async function handleDelete(rule: LateFeeRule) {
+    if (!activeSchoolId) return;
+    if (typeof window !== "undefined" && !window.confirm(`Delete late fee rule "${rule.name}"?`)) {
+      return;
+    }
+    const { error: e } = await deleteLateFeeRule(activeSchoolId, rule.id);
+    if (e) {
+      setError(e);
+      return;
+    }
+    await load();
   }
 
   const preview = previewRule(form);
@@ -117,8 +162,8 @@ export default function LateFeeRulesPage() {
               <tr className="border-b border-[#E6EAF3] bg-gray-50/50">
                 <th className="text-left px-5 py-3 text-xs text-[#5B6478] font-medium">Name</th>
                 <th className="text-left px-3 py-3 text-xs text-[#5B6478] font-medium">Description</th>
-                <th className="text-center px-3 py-3 text-xs text-[#5B6478] font-medium">Active</th>
-                <th className="px-5 py-3 w-10" />
+                <th className="text-center px-3 py-3 text-xs text-[#5B6478] font-medium">Status</th>
+                <th className="text-right px-5 py-3 text-xs text-[#5B6478] font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -127,12 +172,41 @@ export default function LateFeeRulesPage() {
                   <td className="px-5 py-3 font-medium text-[#141A2E]">{rule.name}</td>
                   <td className="px-3 py-3 text-[#5B6478] text-xs">{describeLateFeeRule(rule)}</td>
                   <td className="px-3 py-3 text-center">
-                    <span className={`inline-block w-2 h-2 rounded-full ${rule.is_active ? "bg-green-500" : "bg-gray-300"}`} />
+                    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium ${rule.is_active ? "bg-green-50 text-green-700" : "bg-gray-100 text-gray-600"}`}>
+                      <span className={`inline-block w-1.5 h-1.5 rounded-full ${rule.is_active ? "bg-green-500" : "bg-gray-400"}`} />
+                      {rule.is_active ? "Active" : "Paused"}
+                    </span>
                   </td>
-                  <td className="px-5 py-3">
-                    <button aria-label="Edit" className="p-1.5 text-[#5B6478] hover:text-[#2158E0] rounded">
-                      <Edit2 className="w-4 h-4" />
-                    </button>
+                  <td className="px-5 py-3 text-right">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleActive(rule)}
+                        aria-label={rule.is_active ? "Pause rule" : "Activate rule"}
+                        title={rule.is_active ? "Pause rule" : "Activate rule"}
+                        className="p-1.5 text-[#5B6478] hover:text-[#2158E0] rounded cursor-pointer"
+                      >
+                        <Power className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(rule)}
+                        aria-label="Edit"
+                        title="Edit rule"
+                        className="p-1.5 text-[#5B6478] hover:text-[#2158E0] rounded cursor-pointer"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(rule)}
+                        aria-label="Delete"
+                        title="Delete rule"
+                        className="p-1.5 text-[#5B6478] hover:text-red-600 rounded cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -145,9 +219,11 @@ export default function LateFeeRulesPage() {
       {drawer.open && (
         <div className="fixed inset-0 z-50 flex">
           <div aria-hidden="true" className="flex-1 bg-black/40" onClick={() => setDrawer({ open: false })} />
-          <div className="w-96 bg-white h-full shadow-xl flex flex-col">
+          <div className="w-full max-w-md bg-white h-full shadow-xl flex flex-col">
             <div className="px-6 py-4 border-b border-[#E6EAF3]">
-              <h2 className="text-base font-bold text-[#141A2E]">Add Late Fee Rule</h2>
+              <h2 className="text-base font-bold text-[#141A2E]">
+                {drawer.rule ? "Edit Late Fee Rule" : "Add Late Fee Rule"}
+              </h2>
             </div>
             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
               {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-red-600 text-sm flex gap-2"><AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{formError}</div>}
@@ -170,10 +246,19 @@ export default function LateFeeRulesPage() {
                   </label>
                   <input id="latefeerulespage-form-method-percent-once-perce" aria-label="Input value" type="number" min={0} step={form.method === "percent_once" ? 0.1 : 1}
                     className="w-full border border-[#E6EAF3] rounded-lg px-3 py-2 text-sm focus:border-[#2158E0] outline-none"
-                    value={Number.isNaN(form.value) ? "" : (form.value ?? "")}
+                    value={
+                      form.value && !Number.isNaN(form.value)
+                        ? form.method === "percent_once"
+                          ? form.value
+                          : form.value / 100
+                        : ""
+                    }
                     onChange={e => {
                       const val = e.currentTarget.valueAsNumber;
-                      setForm(f => ({ ...f, value: Number.isFinite(val) ? val : 0 }));
+                      const stored = Number.isFinite(val)
+                        ? (form.method === "percent_once" ? val : Math.round(val * 100))
+                        : 0;
+                      setForm(f => ({ ...f, value: stored }));
                     }} />
                 </div>
                 <div className="w-28">

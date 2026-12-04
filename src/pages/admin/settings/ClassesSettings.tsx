@@ -256,7 +256,7 @@ export default function ClassesSettings() {
 
     try {
       const res = await copySectionsFromPreviousYear(schoolIdRef.current, prevYear.id, selectedYearId);
-      setCopySuccessMsg(`Copied ${res.copied_count} sections from ${prevYear.name}`);
+      setCopySuccessMsg(`Copied ${res.copied_count} sections from ${prevYear.label}`);
       await loadClasses(schoolIdRef.current, selectedYearId);
     } catch (err: any) {
       setErrorMsg(err.message || "Failed to copy sections");

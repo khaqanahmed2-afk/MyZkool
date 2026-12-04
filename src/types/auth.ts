@@ -8,6 +8,9 @@ import type { User, Session } from "@supabase/supabase-js";
 export type UserRole =
   | "super_admin"
   | "school_admin"
+  | "owner"
+  | "admin"
+  | "exam_controller"
   | "teacher"
   | "accountant"
   | "parent";

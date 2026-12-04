@@ -1,1100 +1,686 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { Link } from "react-router-dom";
-import { useAuth } from "../../../hooks/useAuth";
-import {
-  getSchoolWebsite,
-  updateSchoolWebsite,
-  getHomePageContent,
-  saveHomePageContent,
-  publishWebsite,
-  uploadWebsiteAsset,
-  formatSchoolWebsiteUrl,
-} from "../../../services/websiteService";
-import type {
-  SchoolWebsite,
-  HomePageContent,
-  FacilityItem,
-  GalleryImageItem,
-  StatItem,
-  WebsiteSectionToggle,
-} from "../../../types/website";
-import { WEBSITE_COLOR_PRESETS } from "../../../types/website";
-import { WebsiteLivePreview } from "../../../components/onboarding/website/WebsiteLivePreview";
-import { ImageUploadField } from "../../../components/onboarding/website/ImageUploadField";
-import { WebsiteHeader } from "./WebsiteHeader";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Save,
-  CheckCircle2,
-  AlertCircle,
-  ExternalLink,
+  Undo2,
+  Redo2,
   Eye,
+  EyeOff,
   Monitor,
+  Tablet,
   Smartphone,
   Plus,
   Trash2,
-  Globe,
-  Palette,
-  Building2,
-  Phone,
-  Mail,
-  MapPin,
-  Sparkles,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Image as ImageIcon,
+  Copy,
+  GripVertical,
   Rocket,
-  ShieldAlert,
+  History,
+  CheckCircle2,
+  AlertCircle,
+  ExternalLink,
+  X,
 } from "lucide-react";
+import { WebsiteHeader } from "./WebsiteHeader";
+import { websiteApiRequest } from "../../../lib/websiteApi";
+import {
+  WEBSITE_SECTION_CATALOG,
+  createSectionBlock,
+  homeContentToSections,
+} from "../../../../packages/shared/src/websiteSections";
+import type { WebsiteSectionBlock, WebsiteSectionType } from "../../../../packages/shared/src/schemas/website";
+import {
+  SchoolWebsiteRenderer,
+  type PublicErpContextPayload,
+} from "../../../components/website/SchoolWebsiteRenderer";
+import { SectionInspectorPanel } from "../../../components/website/SectionInspectorPanel";
+import type { SchoolWebsite, WebsitePost, WebsiteVersionRecord } from "../../../types/website";
 
-type EditorTab =
-  | "branding"
-  | "hero"
-  | "about_principal"
-  | "facilities"
-  | "gallery"
-  | "stats"
-  | "sections"
-  | "contact";
+interface EditorBootstrap {
+  school: any;
+  website: SchoolWebsite;
+  pages: any[];
+  versions: WebsiteVersionRecord[];
+  permissions: {
+    canEdit: boolean;
+    canPublish: boolean;
+  };
+}
 
 export default function WebsiteEditorPage() {
-  const { school, user, profile } = useAuth();
-  const userRole = profile?.role || "school_admin";
+  const [searchParams] = useSearchParams();
+  const requestedPageId = searchParams.get("page") || "";
 
-  const [website, setWebsite] = useState<SchoolWebsite | null>(null);
-  const [content, setContent] = useState<HomePageContent | null>(null);
+  const [bootstrap, setBootstrap] = useState<EditorBootstrap | null>(null);
+  const [pages, setPages] = useState<any[]>([]);
+  const [activePageId, setActivePageId] = useState<string>("");
+  const [posts, setPosts] = useState<WebsitePost[]>([]);
+  const [documents, setDocuments] = useState<any[]>([]);
+  const [publicErp, setPublicErp] = useState<PublicErpContextPayload | undefined>(undefined);
+  const [cbseDisclosure, setCbseDisclosure] = useState<any>(undefined);
+  const [annualReports, setAnnualReports] = useState<any[]>([]);
+  const [navigationItems, setNavigationItems] = useState<any[]>([]);
+  const [versions, setVersions] = useState<WebsiteVersionRecord[]>([]);
+
+  const [sections, setSections] = useState<WebsiteSectionBlock[]>([]);
+  const [history, setHistory] = useState<WebsiteSectionBlock[][]>([]);
+  const [historyIndex, setHistoryIndex] = useState<number>(-1);
+  const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
+
+  const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
-  const [currentTab, setCurrentTab] = useState<EditorTab>("branding");
-  const [previewMode, setPreviewMode] = useState<"desktop" | "mobile">("desktop");
-  const [showPreviewPane, setShowPreviewPane] = useState(true);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [lastSavedText, setLastSavedText] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
-  const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
 
-  // Form Fields
-  const [siteName, setSiteName] = useState("");
-  const [tagline, setTagline] = useState("");
-  const [logoUrl, setLogoUrl] = useState("");
-  const [faviconUrl, setFaviconUrl] = useState("");
-  const [primaryColor, setPrimaryColor] = useState("#2158E0");
-  const [secondaryColor, setSecondaryColor] = useState("#141A2E");
-  const [accentColor, setAccentColor] = useState("#10B981");
-  const [aboutText, setAboutText] = useState("");
-  const [contactEmail, setContactEmail] = useState("");
-  const [contactPhone, setContactPhone] = useState("");
-  const [address, setAddress] = useState("");
-  const [city, setCity] = useState("");
-  const [state, setState] = useState("");
-  const [postalCode, setPostalCode] = useState("");
+  const [showAddDrawer, setShowAddDrawer] = useState(false);
+  const [showVersionDrawer, setShowVersionDrawer] = useState(false);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Load website data
-  const loadData = useCallback(async () => {
-    if (!school?.id) return;
+  const loadWorkspace = useCallback(async () => {
     setIsLoading(true);
     try {
-      const { website: web } = await getSchoolWebsite(school.id);
-      if (web) {
-        setWebsite(web);
-        setSiteName(web.site_name || school.name || "");
-        setTagline(web.tagline || "");
-        setLogoUrl(web.logo_url || "");
-        setFaviconUrl(web.favicon_url || "");
-        setPrimaryColor(web.primary_color || "#2158E0");
-        setSecondaryColor(web.secondary_color || "#141A2E");
-        setAccentColor(web.accent_color || "#10B981");
-        setAboutText(web.about_text || "");
-        setContactEmail(web.contact_email || school.official_email || "");
-        setContactPhone(web.contact_phone || school.contact_phone || "");
-        setAddress(web.address || school.address || "");
-        setCity(web.city || school.city || "");
-        setState(web.state || school.state || "");
-        setPostalCode(web.postal_code || school.pin_code || "");
+      const [boot, postsRes, docsRes, erpRes, cbseRes, repRes, navRes] = await Promise.all([
+        websiteApiRequest<EditorBootstrap>("/bootstrap"),
+        websiteApiRequest<{ posts: WebsitePost[] }>("/posts"),
+        websiteApiRequest<{ documents: any[] }>("/documents").catch(() => ({ documents: [] })),
+        websiteApiRequest<PublicErpContextPayload>("/erp-context").catch(() => undefined),
+        websiteApiRequest<{ disclosure: any }>("/cbse-disclosure").catch(() => undefined),
+        websiteApiRequest<{ reports: any[] }>("/annual-reports").catch(() => ({ reports: [] })),
+        websiteApiRequest<{ items: any[] }>("/navigation").catch(() => ({ items: [] })),
+      ]);
+      setBootstrap(boot);
+      setPages(boot.pages || []);
+      setVersions(boot.versions || []);
+      setPosts(postsRes.posts || []);
+      setDocuments(docsRes?.documents || []);
+      setPublicErp(erpRes);
+      setCbseDisclosure(cbseRes?.disclosure);
+      setAnnualReports(repRes?.reports || []);
+      setNavigationItems(navRes?.items || []);
 
-        const homeContent = await getHomePageContent(web.id, school);
-        setContent(homeContent);
+      const initialPage =
+        (requestedPageId
+          ? (boot.pages || []).find((p) => p.id === requestedPageId || p.slug === requestedPageId)
+          : undefined) ||
+        (boot.pages || []).find((p) => p.slug === "home") ||
+        (boot.pages || [])[0];
+      if (initialPage) {
+        setActivePageId(initialPage.id);
+        const initialSecs =
+          Array.isArray(initialPage.draft_sections) && initialPage.draft_sections.length > 0
+            ? initialPage.draft_sections
+            : homeContentToSections(initialPage.content, boot.school, boot.website);
+        setSections(initialSecs);
+        setHistory([initialSecs]);
+        setHistoryIndex(0);
+        setSelectedSectionId(initialSecs[0]?.id || null);
       }
-    } catch (err) {
-      console.warn("Failed to load website editor data:", err);
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Failed to load website editor." });
     } finally {
       setIsLoading(false);
     }
-  }, [school]);
+  }, [requestedPageId]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadWorkspace();
+  }, [loadWorkspace]);
 
-  // Handle Save Draft
-  const handleSaveDraft = async () => {
-    if (!school?.id || !website?.id || !content) return;
-    setIsSaving(true);
-    setFeedback(null);
-    try {
-      const webRes = await updateSchoolWebsite({
-        schoolId: school.id,
-        websiteId: website.id,
-        input: {
-          site_name: siteName.trim(),
-          tagline: tagline.trim(),
-          logo_url: logoUrl || undefined,
-          favicon_url: faviconUrl || undefined,
-          primary_color: primaryColor,
-          secondary_color: secondaryColor,
-          accent_color: accentColor,
-          about_text: aboutText,
-          contact_email: contactEmail,
-          contact_phone: contactPhone,
-          address,
-          city,
-          state,
-          postal_code: postalCode,
-        },
-        userRole,
+  // Warn user before leaving with unsaved changes
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (!hasUnsavedChanges) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [hasUnsavedChanges]);
+
+  const applySectionChange = useCallback(
+    (nextSections: WebsiteSectionBlock[]) => {
+      const indexed = nextSections.map((s, idx) => ({ ...s, order: idx }));
+      setSections(indexed);
+      setHasUnsavedChanges(true);
+      setHistory((prev) => {
+        const sliced = prev.slice(0, historyIndex + 1);
+        const updated = [...sliced, indexed].slice(-40);
+        setHistoryIndex(updated.length - 1);
+        return updated;
       });
+    },
+    [historyIndex]
+  );
 
-      const homeRes = await saveHomePageContent({
-        schoolId: school.id,
-        websiteId: website.id,
-        content,
-        userRole,
-      });
-
-      if (webRes.success && homeRes.success) {
-        if (webRes.website) setWebsite(webRes.website);
-        setLastSavedTime(new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }));
-        setFeedback({ type: "success", message: "Draft changes saved successfully." });
-      } else {
-        setFeedback({ type: "error", message: webRes.error || homeRes.error || "Failed to save draft." });
+  const handleSaveDraft = useCallback(
+    async (silent = false) => {
+      if (!activePageId) return false;
+      setIsSaving(true);
+      if (!silent) setFeedback(null);
+      try {
+        const res = await websiteApiRequest<{ page: any }>(`/pages/${activePageId}`, {
+          method: "PUT",
+          body: { draft_sections: sections },
+        });
+        setPages((prev) => prev.map((p) => (p.id === activePageId ? res.page : p)));
+        setHasUnsavedChanges(false);
+        setLastSavedText(
+          new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })
+        );
+        if (!silent) {
+          setFeedback({ type: "success", message: "Draft saved safely (live site remains unchanged until Publish)." });
+        }
+        return true;
+      } catch (err: any) {
+        setFeedback({ type: "error", message: err?.message || "Failed to save draft." });
+        return false;
+      } finally {
+        setIsSaving(false);
       }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Save failed.";
-      setFeedback({ type: "error", message: msg });
-    } finally {
-      setIsSaving(false);
-      setTimeout(() => setFeedback(null), 4000);
+    },
+    [activePageId, sections]
+  );
+
+  // Debounced autosave (3 seconds after edits stop)
+  useEffect(() => {
+    if (!hasUnsavedChanges || !activePageId) return;
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = setTimeout(() => {
+      handleSaveDraft(true);
+    }, 3000);
+    return () => {
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    };
+  }, [hasUnsavedChanges, sections, activePageId, handleSaveDraft]);
+
+  const handleSwitchPage = async (pageId: string) => {
+    if (pageId === activePageId) return;
+    if (hasUnsavedChanges) {
+      await handleSaveDraft(true);
+    }
+    const target = pages.find((p) => p.id === pageId);
+    if (!target) return;
+    setActivePageId(pageId);
+    const secs =
+      Array.isArray(target.draft_sections) && target.draft_sections.length > 0
+        ? target.draft_sections
+        : homeContentToSections(target.content, bootstrap?.school, bootstrap?.website);
+    setSections(secs);
+    setHistory([secs]);
+    setHistoryIndex(0);
+    setSelectedSectionId(secs[0]?.id || null);
+    setHasUnsavedChanges(false);
+  };
+
+  const handleUndo = () => {
+    if (historyIndex <= 0) return;
+    const prevIdx = historyIndex - 1;
+    setHistoryIndex(prevIdx);
+    setSections(history[prevIdx]);
+    setHasUnsavedChanges(true);
+  };
+
+  const handleRedo = () => {
+    if (historyIndex >= history.length - 1) return;
+    const nextIdx = historyIndex + 1;
+    setHistoryIndex(nextIdx);
+    setSections(history[nextIdx]);
+    setHasUnsavedChanges(true);
+  };
+
+  const handleAddSection = (type: WebsiteSectionType) => {
+    const newBlock = createSectionBlock(type, sections.length, bootstrap?.school, bootstrap?.website);
+    applySectionChange([...sections, newBlock]);
+    setSelectedSectionId(newBlock.id);
+    setShowAddDrawer(false);
+  };
+
+  const handleDuplicateSection = (idx: number) => {
+    const src = sections[idx];
+    if (!src) return;
+    const copy: WebsiteSectionBlock = {
+      ...JSON.parse(JSON.stringify(src)),
+      id: `${src.type}-${Date.now().toString(36)}`,
+      label: `${src.label} (Copy)`,
+    };
+    const next = [...sections];
+    next.splice(idx + 1, 0, copy);
+    applySectionChange(next);
+    setSelectedSectionId(copy.id);
+  };
+
+  const handleDeleteSection = (id: string) => {
+    const next = sections.filter((s) => s.id !== id);
+    applySectionChange(next);
+    if (selectedSectionId === id) {
+      setSelectedSectionId(next[0]?.id || null);
     }
   };
 
-  // Handle Publish Website
-  const handlePublishToggle = async (publishState: boolean) => {
-    if (!school?.id || !website?.id) return;
+  const handleToggleVisibility = (id: string) => {
+    applySectionChange(
+      sections.map((s) => (s.id === id ? { ...s, isEnabled: !s.isEnabled } : s))
+    );
+  };
+
+  const handleDragDropReorder = (dropIndex: number) => {
+    if (dragIndex === null || dragIndex === dropIndex) return;
+    const next = [...sections];
+    const [moved] = next.splice(dragIndex, 1);
+    next.splice(dropIndex, 0, moved);
+    setDragIndex(null);
+    applySectionChange(next);
+  };
+
+  const handlePublish = async () => {
     setIsPublishing(true);
     setFeedback(null);
     try {
-      // First save current edits
-      await handleSaveDraft();
-
-      const res = await publishWebsite({
-        schoolId: school.id,
-        websiteId: website.id,
-        published: publishState,
-        userRole,
-      });
-
-      if (res.success && res.website) {
-        setWebsite(res.website);
-        setFeedback({
-          type: "success",
-          message: publishState
-            ? "Congratulations! Your website is now live and published publicly."
-            : "Website unpublished. It is now only visible to school administrators in draft mode.",
-        });
-      } else {
-        setFeedback({ type: "error", message: res.error || "Failed to update publication status." });
+      const saved = await handleSaveDraft(true);
+      if (!saved) return;
+      const res = await websiteApiRequest<{ website: SchoolWebsite; version: WebsiteVersionRecord }>(
+        "/publish",
+        { method: "POST" }
+      );
+      setBootstrap((prev) => (prev ? { ...prev, website: res.website } : prev));
+      if (res.version) {
+        setVersions((prev) => [res.version, ...prev]);
       }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Publish failed.";
-      setFeedback({ type: "error", message: msg });
+      setFeedback({
+        type: "success",
+        message: `Published version v${res.version?.version_number || ""} live!`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Failed to publish website." });
     } finally {
       setIsPublishing(false);
     }
   };
 
-  const publicUrl = school?.subdomain ? formatSchoolWebsiteUrl(school.subdomain) : "";
-
-  // Content helper mutators
-  const updateHero = (field: string, value: string) => {
-    if (!content) return;
-    setContent({
-      ...content,
-      hero: { ...content.hero, [field]: value },
-    });
+  const handleRollback = async (versionId: string) => {
+    try {
+      await websiteApiRequest(`/versions/${versionId}/rollback`, {
+        method: "POST",
+        body: { publishImmediately: false },
+      });
+      setShowVersionDrawer(false);
+      await loadWorkspace();
+      setFeedback({
+        type: "success",
+        message: "Previous version restored into draft. Review and click Publish when ready.",
+      });
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Rollback failed." });
+    }
   };
 
-  const updatePrincipal = (field: string, value: string) => {
-    if (!content) return;
-    setContent({
-      ...content,
-      principal: { ...content.principal, [field]: value },
-    });
-  };
-
-  const addFacility = () => {
-    if (!content) return;
-    const newFac: FacilityItem = {
-      id: `fac-${Date.now()}`,
-      title: "New Facility",
-      description: "Description of infrastructure or campus amenity.",
-    };
-    setContent({
-      ...content,
-      facilities: [...content.facilities, newFac],
-    });
-  };
-
-  const removeFacility = (id: string) => {
-    if (!content) return;
-    setContent({
-      ...content,
-      facilities: content.facilities.filter((f) => f.id !== id),
-    });
-  };
-
-  const updateFacility = (id: string, field: "title" | "description", val: string) => {
-    if (!content) return;
-    setContent({
-      ...content,
-      facilities: content.facilities.map((f) => (f.id === id ? { ...f, [field]: val } : f)),
-    });
-  };
-
-  const addGalleryItem = (url: string, category: string = "Campus") => {
-    if (!content) return;
-    const newItem: GalleryImageItem = {
-      id: `img-${Date.now()}`,
-      imageUrl: url,
-      title: "Campus Photo",
-      category,
-    };
-    setContent({
-      ...content,
-      gallery: [...content.gallery, newItem],
-    });
-  };
-
-  const removeGalleryItem = (id: string) => {
-    if (!content) return;
-    setContent({
-      ...content,
-      gallery: content.gallery.filter((g) => g.id !== id),
-    });
-  };
-
-  const toggleSectionState = (key: string) => {
-    if (!content) return;
-    setContent({
-      ...content,
-      sections: content.sections.map((sec) =>
-        sec.key === key && sec.canDisable !== false ? { ...sec, isEnabled: !sec.isEnabled } : sec
-      ),
-    });
-  };
-
-  const updateStatItem = (id: string, field: "label" | "value", val: string) => {
-    if (!content) return;
-    setContent({
-      ...content,
-      stats: content.stats.map((s) => (s.id === id ? { ...s, [field]: val } : s)),
-    });
-  };
-
-  if (isLoading) {
-    return (
-      <div className="p-8 text-center bg-white rounded-xl border border-slate-200">
-        <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-        <p className="text-sm text-slate-500 font-medium">Loading website editor...</p>
-      </div>
-    );
-  }
+  const selectedSection = sections.find((s) => s.id === selectedSectionId) || null;
+  const activePage = pages.find((p) => p.id === activePageId);
+  const canPublish = bootstrap?.permissions?.canPublish ?? false;
+  const subdomain = bootstrap?.school?.subdomain || bootstrap?.website?.subdomain || "";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <WebsiteHeader
-        title="Website Content Editor"
-        description="Edit homepage sections, branding, facilities, and principal's message with live preview."
-        website={website}
+        title="Visual Website Editor"
+        description="Build and arrange sections visually. Draft changes stay isolated until you publish."
+        website={bootstrap?.website}
         actions={
-          <div className="flex items-center gap-2">
-            {lastSavedTime && (
-              <span className="text-xs text-slate-500 hidden sm:inline">
-                Saved at {lastSavedTime}
-              </span>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleSaveDraft}
-              disabled={isSaving}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 shadow-sm transition-colors disabled:opacity-60"
+              onClick={() => setShowVersionDrawer(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
             >
-              <Save className="w-4 h-4 text-slate-500" />
-              {isSaving ? "Saving..." : "Save Draft"}
+              <History className="w-3.5 h-3.5" />
+              Versions ({versions.length})
             </button>
-
-            {website?.published ? (
+            <button
+              type="button"
+              onClick={() => handleSaveDraft(false)}
+              disabled={isSaving}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 disabled:opacity-60"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {isSaving ? "Saving..." : hasUnsavedChanges ? "Save Draft *" : "Saved"}
+            </button>
+            {canPublish && (
               <button
                 type="button"
-                onClick={() => handlePublishToggle(false)}
+                onClick={handlePublish}
                 disabled={isPublishing}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors disabled:opacity-60"
-                title="Unpublish website back to draft mode"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 shadow-xs disabled:opacity-60"
               >
-                Unpublish
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => handlePublishToggle(true)}
-                disabled={isPublishing}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 shadow-sm transition-colors disabled:opacity-60"
-              >
-                <Rocket className="w-4 h-4" />
-                {isPublishing ? "Publishing..." : "Publish Website"}
+                <Rocket className="w-3.5 h-3.5" />
+                {isPublishing ? "Publishing..." : "Publish Live"}
               </button>
             )}
           </div>
         }
       />
 
-      {/* User Feedback Alert */}
       {feedback && (
         <div
-          className={`p-4 rounded-xl border flex items-center justify-between gap-3 ${
+          className={`p-3 rounded-xl border flex items-center justify-between text-xs font-medium ${
             feedback.type === "success"
-              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-              : "bg-rose-50 text-rose-800 border-rose-200"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-rose-50 border-rose-200 text-rose-800"
           }`}
         >
-          <div className="flex items-center gap-2 text-sm font-medium">
+          <span className="flex items-center gap-2">
             {feedback.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
             ) : (
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-rose-600" />
             )}
-            <span>{feedback.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="text-xs font-semibold hover:underline"
-          >
+            {feedback.message}
+          </span>
+          <button type="button" onClick={() => setFeedback(null)} className="underline">
             Dismiss
           </button>
         </div>
       )}
 
-      {/* Editor Controls & Layout Toggle */}
-      <div className="flex items-center justify-between gap-3 bg-white border border-slate-200 p-2.5 rounded-xl shadow-sm">
-        {/* Editor Subsection Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto scrollbar-none py-1">
-          {[
-            { id: "branding", label: "Branding & Colors" },
-            { id: "hero", label: "Hero Banner" },
-            { id: "about_principal", label: "About & Leadership" },
-            { id: "facilities", label: "Facilities" },
-            { id: "gallery", label: "Photo Gallery" },
-            { id: "stats", label: "Key Stats" },
-            { id: "sections", label: "Section Visibility" },
-            { id: "contact", label: "Contact Details" },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setCurrentTab(tab.id as EditorTab)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
-                currentTab === tab.id
-                  ? "bg-blue-600 text-white font-semibold shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100"
-              }`}
+      {/* Editor Top Toolbar */}
+      <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-slate-500">Page:</span>
+            <select
+              value={activePageId}
+              onChange={(e) => handleSwitchPage(e.target.value)}
+              className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900"
             >
-              {tab.label}
+              {pages.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title} (/{p.slug})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1 border-l border-slate-200 pl-3">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={historyIndex <= 0}
+              className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+              title="Undo"
+            >
+              <Undo2 className="w-4 h-4" />
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={historyIndex >= history.length - 1}
+              className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+              title="Redo"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+          </div>
+
+          {lastSavedText && (
+            <span className="text-[11px] text-slate-400 hidden md:inline">
+              Autosaved at {lastSavedText}
+            </span>
+          )}
         </div>
 
-        {/* Preview Viewport Controls */}
-        <div className="hidden lg:flex items-center gap-2 border-l border-slate-200 pl-3">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-lg bg-slate-100 p-1">
             <button
               type="button"
-              onClick={() => setPreviewMode("desktop")}
-              className={`p-1.5 rounded-md ${
-                previewMode === "desktop" ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-800"
-              }`}
-              title="Desktop View"
+              onClick={() => setViewport("desktop")}
+              className={`p-1.5 rounded-md ${viewport === "desktop" ? "bg-white shadow-xs text-blue-600" : "text-slate-500"}`}
+              title="Desktop preview"
             >
               <Monitor className="w-4 h-4" />
             </button>
             <button
               type="button"
-              onClick={() => setPreviewMode("mobile")}
-              className={`p-1.5 rounded-md ${
-                previewMode === "mobile" ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-800"
-              }`}
-              title="Mobile View"
+              onClick={() => setViewport("tablet")}
+              className={`p-1.5 rounded-md ${viewport === "tablet" ? "bg-white shadow-xs text-blue-600" : "text-slate-500"}`}
+              title="Tablet preview"
+            >
+              <Tablet className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewport("mobile")}
+              className={`p-1.5 rounded-md ${viewport === "mobile" ? "bg-white shadow-xs text-blue-600" : "text-slate-500"}`}
+              title="Mobile preview"
             >
               <Smartphone className="w-4 h-4" />
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowPreviewPane(!showPreviewPane)}
-            className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-              showPreviewPane
-                ? "bg-blue-50 text-blue-700 border-blue-200"
-                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-            }`}
-          >
-            {showPreviewPane ? "Hide Live Preview" : "Show Live Preview"}
-          </button>
+          {subdomain && (
+            <a
+              href={`/s/${subdomain}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-blue-600 bg-blue-50 rounded-lg hover:bg-blue-100"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Live View
+            </a>
+          )}
         </div>
       </div>
 
-      {/* Main Grid: Form Inputs (Left) and Live Preview (Right) */}
-      <div className={`grid grid-cols-1 ${showPreviewPane ? "lg:grid-cols-12" : ""} gap-6`}>
-        {/* Form Controls Column */}
-        <div className={showPreviewPane ? "lg:col-span-6 space-y-6" : "max-w-4xl space-y-6"}>
-          {/* TAB 1: Branding & Colors */}
-          {currentTab === "branding" && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-5">
-              <div>
-                <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                  <Palette className="w-4 h-4 text-blue-600" />
-                  School Branding & Colors
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Customize the school display name, tagline, crest, and primary color palette.
-                </p>
-              </div>
-
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    School Website Name *
-                  </label>
-                  <input
-                    type="text"
-                    value={siteName}
-                    onChange={(e) => setSiteName(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                    placeholder="e.g. Greenwood International Academy"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Institutional Tagline / Motto
-                  </label>
-                  <input
-                    type="text"
-                    value={tagline}
-                    onChange={(e) => setTagline(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                    placeholder="e.g. Empowering Students for Scholarly Excellence & Moral Integrity"
-                  />
-                </div>
-
-                {/* Logo & Crest Upload */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    School Logo / Insignia
-                  </label>
-                  <ImageUploadField
-                    label="School Crest / Logo"
-                    value={logoUrl}
-                    onChange={(url) => setLogoUrl(url)}
-                    onRemove={() => setLogoUrl("")}
-                    schoolId={school?.id || ""}
-                    category="logo"
-                  />
-                </div>
-
-                {/* Color Palettes */}
-                <div className="pt-2">
-                  <label className="block text-xs font-semibold text-slate-700 mb-2">
-                    Brand Color Presets
-                  </label>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {WEBSITE_COLOR_PRESETS.map((preset) => (
-                      <button
-                        key={preset.name}
-                        type="button"
-                        onClick={() => {
-                          setPrimaryColor(preset.primary);
-                          setSecondaryColor(preset.secondary);
-                          setAccentColor(preset.accent);
-                        }}
-                        className={`p-2.5 rounded-lg border text-left transition-all ${
-                          primaryColor === preset.primary
-                            ? "border-blue-600 bg-blue-50/50 ring-1 ring-blue-600"
-                            : "border-slate-200 hover:border-slate-300 bg-white"
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 mb-1.5">
-                          <span
-                            className="w-4 h-4 rounded-full border border-black/10"
-                            style={{ backgroundColor: preset.primary }}
-                          />
-                          <span
-                            className="w-4 h-4 rounded-full border border-black/10"
-                            style={{ backgroundColor: preset.secondary }}
-                          />
-                          <span
-                            className="w-4 h-4 rounded-full border border-black/10"
-                            style={{ backgroundColor: preset.accent }}
-                          />
-                        </div>
-                        <div className="text-xs font-semibold text-slate-800 truncate">
-                          {preset.name}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Custom Hex Inputs */}
-                <div className="grid grid-cols-3 gap-3 pt-2">
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Primary Color
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="color"
-                        value={primaryColor}
-                        onChange={(e) => setPrimaryColor(e.target.value)}
-                        className="w-7 h-7 rounded border border-slate-300 cursor-pointer p-0"
-                      />
-                      <input
-                        type="text"
-                        value={primaryColor}
-                        onChange={(e) => setPrimaryColor(e.target.value)}
-                        className="w-full px-2 py-1 text-xs border border-slate-300 rounded font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Secondary Color
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="color"
-                        value={secondaryColor}
-                        onChange={(e) => setSecondaryColor(e.target.value)}
-                        className="w-7 h-7 rounded border border-slate-300 cursor-pointer p-0"
-                      />
-                      <input
-                        type="text"
-                        value={secondaryColor}
-                        onChange={(e) => setSecondaryColor(e.target.value)}
-                        className="w-full px-2 py-1 text-xs border border-slate-300 rounded font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Accent Color
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="color"
-                        value={accentColor}
-                        onChange={(e) => setAccentColor(e.target.value)}
-                        className="w-7 h-7 rounded border border-slate-300 cursor-pointer p-0"
-                      />
-                      <input
-                        type="text"
-                        value={accentColor}
-                        onChange={(e) => setAccentColor(e.target.value)}
-                        className="w-full px-2 py-1 text-xs border border-slate-300 rounded font-mono"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: Hero Banner */}
-          {currentTab === "hero" && content && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-4">
-              <div>
-                <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-amber-600" />
-                  Hero Showcase Banner
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  The primary visual section greeted by prospective parents and visitors.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Main Headline *
-                </label>
-                <input
-                  type="text"
-                  value={content.hero.headline}
-                  onChange={(e) => updateHero("headline", e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  placeholder="e.g. Welcome to Greenwood Academy"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Supporting Description
-                </label>
-                <textarea
-                  rows={3}
-                  value={content.hero.description}
-                  onChange={(e) => updateHero("description", e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  placeholder="Brief introductory statement about school values..."
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Call-To-Action (CTA) Button Text
-                </label>
-                <input
-                  type="text"
-                  value={content.hero.ctaText}
-                  onChange={(e) => updateHero("ctaText", e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  placeholder="e.g. Apply for Admission 2026-27"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Hero Background Campus Image
-                </label>
-                <ImageUploadField
-                  label="Hero Campus Background Photo"
-                  value={content.hero.backgroundImageUrl}
-                  onChange={(url) => updateHero("backgroundImageUrl", url)}
-                  onRemove={() => updateHero("backgroundImageUrl", "")}
-                  schoolId={school?.id || ""}
-                  category="hero"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: About & Leadership */}
-          {currentTab === "about_principal" && content && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-6">
-              <div>
-                <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-emerald-600" />
-                  About the School & Leadership Message
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Vision, mission, and principal's welcome portrait.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  About Us Story & Institutional Overview
-                </label>
-                <textarea
-                  rows={4}
-                  value={aboutText}
-                  onChange={(e) => setAboutText(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  placeholder="Describe your school's history, ethos, board affiliation, and vision..."
-                />
-              </div>
-
-              <div className="border-t border-slate-200 pt-5 space-y-4">
-                <h4 className="text-sm font-semibold text-slate-800">Principal's Desk</h4>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Principal Name
-                    </label>
-                    <input
-                      type="text"
-                      value={content.principal.name}
-                      onChange={(e) => updatePrincipal("name", e.target.value)}
-                      className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg"
-                      placeholder="e.g. Dr. Rajesh Sharma"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Leadership Title
-                    </label>
-                    <input
-                      type="text"
-                      value={content.principal.title}
-                      onChange={(e) => updatePrincipal("title", e.target.value)}
-                      className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg"
-                      placeholder="e.g. Principal & Head of School"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Principal's Welcome Note
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={content.principal.message}
-                    onChange={(e) => updatePrincipal("message", e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                    placeholder="Welcome message to prospective families..."
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Principal Portrait Photo
-                  </label>
-                  <ImageUploadField
-                    label="Principal Portrait"
-                    value={content.principal.photoUrl}
-                    onChange={(url) => updatePrincipal("photoUrl", url)}
-                    onRemove={() => updatePrincipal("photoUrl", "")}
-                    schoolId={school?.id || ""}
-                    category="principal"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 4: Campus Facilities */}
-          {currentTab === "facilities" && content && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-5">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-semibold text-slate-900">
-                    Campus Facilities & Amenities
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Highlight smart classrooms, laboratories, libraries, and sports infrastructure.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={addFacility}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Add Facility
-                </button>
-              </div>
-
-              <div className="space-y-3.5">
-                {content.facilities.map((fac, idx) => (
-                  <div
-                    key={fac.id}
-                    className="p-3.5 border border-slate-200 rounded-lg bg-slate-50/60 space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-600">
-                        Facility #{idx + 1}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => removeFacility(fac.id)}
-                        className="text-xs text-rose-600 hover:text-rose-800 p-1"
-                        title="Delete Facility"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <input
-                      type="text"
-                      value={fac.title}
-                      onChange={(e) => updateFacility(fac.id, "title", e.target.value)}
-                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded"
-                      placeholder="Facility Title (e.g. Modern Physics Lab)"
-                    />
-                    <textarea
-                      rows={2}
-                      value={fac.description}
-                      onChange={(e) => updateFacility(fac.id, "description", e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded"
-                      placeholder="Brief description of the facility equipment and capacity..."
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 5: Photo Gallery */}
-          {currentTab === "gallery" && content && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-5">
-              <div>
-                <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                  <ImageIcon className="w-4 h-4 text-purple-600" />
-                  Campus Photo Gallery
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Upload images of school events, sports meets, cultural functions, and classrooms.
-                </p>
-              </div>
-
-              <div className="border border-dashed border-slate-300 rounded-xl p-4 bg-slate-50">
-                <label className="block text-xs font-semibold text-slate-700 mb-2">
-                  Upload New Photo to Gallery
-                </label>
-                <ImageUploadField
-                  label="Select Gallery Image"
-                  value=""
-                  onChange={(url) => addGalleryItem(url, "Campus")}
-                  schoolId={school?.id || ""}
-                  category="gallery"
-                />
-              </div>
-
-              {content.gallery.length > 0 ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {content.gallery.map((img) => (
-                    <div
-                      key={img.id}
-                      className="group relative rounded-lg overflow-hidden border border-slate-200 aspect-video bg-slate-100"
-                    >
-                      <img
-                        src={img.imageUrl}
-                        alt={img.title || "Gallery"}
-                        className="w-full h-full object-cover"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => removeGalleryItem(img.id)}
-                        className="absolute top-1.5 right-1.5 p-1 bg-rose-600 text-white rounded-full opacity-90 hover:opacity-100 shadow transition-opacity"
-                        title="Remove photo"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-center py-6 text-xs text-slate-400">
-                  No gallery photographs uploaded yet.
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 6: Key Statistics */}
-          {currentTab === "stats" && content && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-5">
-              <div>
-                <h3 className="text-base font-semibold text-slate-900">
-                  Key Statistics & Achievements
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Display high-impact numbers like student count, board examination pass rate, and faculty credentials.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {content.stats.map((st) => (
-                  <div key={st.id} className="p-3 border border-slate-200 rounded-lg bg-slate-50 space-y-2">
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-500">Metric Value</label>
-                      <input
-                        type="text"
-                        value={st.value}
-                        onChange={(e) => updateStatItem(st.id, "value", e.target.value)}
-                        className="w-full px-2.5 py-1 text-sm font-bold bg-white border border-slate-300 rounded"
-                        placeholder="e.g. 100%"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-500">Label / Description</label>
-                      <input
-                        type="text"
-                        value={st.label}
-                        onChange={(e) => updateStatItem(st.id, "label", e.target.value)}
-                        className="w-full px-2.5 py-1 text-xs bg-white border border-slate-300 rounded"
-                        placeholder="e.g. Board Exam Results"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 7: Section Visibility */}
-          {currentTab === "sections" && content && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-5">
-              <div>
-                <h3 className="text-base font-semibold text-slate-900">
-                  Homepage Section Toggles
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Control which content sections appear on your school's public website.
-                </p>
-              </div>
-
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-                {content.sections.map((sec) => (
-                  <div
-                    key={sec.key}
-                    className="p-3.5 flex items-center justify-between gap-3 bg-white hover:bg-slate-50 transition-colors"
-                  >
-                    <div>
-                      <div className="text-sm font-semibold text-slate-900">{sec.label}</div>
-                      <div className="text-xs text-slate-500">{sec.description}</div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={sec.canDisable === false}
-                      onClick={() => toggleSectionState(sec.key)}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                        sec.isEnabled ? "bg-blue-600" : "bg-slate-200"
-                      } ${sec.canDisable === false ? "opacity-50 cursor-not-allowed" : ""}`}
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                          sec.isEnabled ? "translate-x-5" : "translate-x-0"
-                        }`}
-                      />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 8: Contact Details */}
-          {currentTab === "contact" && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-4">
-              <div>
-                <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                  <Phone className="w-4 h-4 text-blue-600" />
-                  Campus Contact Information
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  These details appear in your public footer and contact page.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Contact Phone Number
-                  </label>
-                  <input
-                    type="text"
-                    value={contactPhone}
-                    onChange={(e) => setContactPhone(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-                    placeholder="+91 98765 43210"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Public Email Address
-                  </label>
-                  <input
-                    type="email"
-                    value={contactEmail}
-                    onChange={(e) => setContactEmail(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-                    placeholder="admissions@school.edu.in"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Campus Physical Address
-                </label>
-                <input
-                  type="text"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-                  placeholder="Street / Campus Location"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">City</label>
-                  <input
-                    type="text"
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">State</label>
-                  <input
-                    type="text"
-                    value={state}
-                    onChange={(e) => setState(e.target.value)}
-                    className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">PIN Code</label>
-                  <input
-                    type="text"
-                    value={postalCode}
-                    onChange={(e) => setPostalCode(e.target.value)}
-                    className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Live Preview Column */}
-        {showPreviewPane && content && school && (
-          <div className="lg:col-span-6">
-            <div className="sticky top-6 space-y-3">
-              <div className="flex items-center justify-between text-xs text-slate-500 px-1">
-                <span className="font-semibold text-slate-700 flex items-center gap-1.5">
-                  <Eye className="w-3.5 h-3.5 text-blue-600" />
-                  Live Rendering Preview
-                </span>
-                <span>Updates in real time</span>
-              </div>
-
-              <div
-                className={`transition-all duration-300 mx-auto ${
-                  previewMode === "mobile" ? "max-w-[375px]" : "w-full"
-                }`}
+      {isLoading ? (
+        <div className="py-16 text-center text-sm text-slate-500">Loading editor workspace...</div>
+      ) : (
+        /* 3-Pane Visual Builder Layout */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* Left Sidebar: Section Structure + Drag-Drop + Add Section */}
+          <div className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-3 space-y-3 shadow-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Page Sections ({sections.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAddDrawer(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700"
               >
-                <WebsiteLivePreview
-                  school={school}
-                  siteName={siteName}
-                  tagline={tagline}
-                  logoUrl={logoUrl}
-                  primaryColor={primaryColor}
-                  secondaryColor={secondaryColor}
-                  accentColor={accentColor}
-                  aboutText={aboutText}
-                  homeContent={content}
-                  published={website?.published ?? false}
-                />
-              </div>
+                <Plus className="w-3.5 h-3.5" />
+                Add
+              </button>
+            </div>
+
+            <div className="space-y-1.5 max-h-[68vh] overflow-y-auto pr-1">
+              {sections.map((sec, idx) => {
+                const isSelected = sec.id === selectedSectionId;
+                return (
+                  <div
+                    key={sec.id}
+                    draggable
+                    onDragStart={() => setDragIndex(idx)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => handleDragDropReorder(idx)}
+                    onClick={() => setSelectedSectionId(sec.id)}
+                    className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                      isSelected
+                        ? "border-blue-500 bg-blue-50/70 text-blue-900"
+                        : "border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
+                    } ${!sec.isEnabled ? "opacity-55" : ""}`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <GripVertical className="w-3.5 h-3.5 text-slate-400 shrink-0 cursor-grab" />
+                      <span className="font-semibold truncate">{sec.label}</span>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      {sec.canDisable !== false && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleVisibility(sec.id)}
+                          className="p-1 rounded hover:bg-slate-200"
+                          title={sec.isEnabled ? "Hide section" : "Show section"}
+                        >
+                          {sec.isEnabled ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-slate-400" />}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicateSection(idx)}
+                        className="p-1 rounded hover:bg-slate-200"
+                        title="Duplicate section"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      {sec.canDisable !== false && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSection(sec.id)}
+                          className="p-1 rounded hover:bg-rose-100 text-rose-600"
+                          title="Remove section"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
-        )}
-      </div>
+
+          {/* Center Canvas: Shared Live Website Preview */}
+          <div className="lg:col-span-6 bg-slate-100 border border-slate-200 rounded-xl p-3 flex justify-center overflow-hidden">
+            <div
+              className={`bg-white rounded-xl border border-slate-300 shadow-sm overflow-y-auto transition-all ${
+                viewport === "mobile"
+                  ? "w-[390px]"
+                  : viewport === "tablet"
+                  ? "w-[768px] max-w-full"
+                  : "w-full"
+              }`}
+              style={{ maxHeight: "74vh" }}
+            >
+              {bootstrap?.website && (
+                <SchoolWebsiteRenderer
+                  website={bootstrap.website}
+                  schoolName={bootstrap.school?.name || bootstrap.website.site_name}
+                  schoolSubdomain={subdomain}
+                  affiliationBoard={bootstrap.school?.affiliation_board}
+                  sections={sections}
+                  pages={pages}
+                  activeSlug={activePage?.slug || "home"}
+                  posts={posts}
+                  documents={documents}
+                  publicErp={publicErp}
+                  cbseDisclosure={cbseDisclosure}
+                  annualReports={annualReports}
+                  navigationItems={navigationItems}
+                  isPreviewMode={true}
+                  selectedSectionId={selectedSectionId}
+                  onSelectSection={(id) => setSelectedSectionId(id)}
+                  onNavigateSlug={(slug) => {
+                    const found = pages.find((p) => p.slug === slug);
+                    if (found) handleSwitchPage(found.id);
+                  }}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Right Sidebar: Selected Section Settings */}
+          <div className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-4 shadow-xs max-h-[76vh] overflow-y-auto">
+            <SectionInspectorPanel
+              section={selectedSection}
+              onChange={(updated) =>
+                applySectionChange(
+                  sections.map((s) => (s.id === updated.id ? updated : s))
+                )
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Add Section Modal */}
+      {showAddDrawer && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full max-h-[82vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Add Section to Page</h3>
+              <button type="button" onClick={() => setShowAddDrawer(false)} className="p-1.5 rounded-lg hover:bg-slate-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {WEBSITE_SECTION_CATALOG.map((item) => (
+                <button
+                  key={item.type}
+                  type="button"
+                  onClick={() => handleAddSection(item.type)}
+                  className="p-3.5 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-left transition-all"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-slate-900">{item.label}</span>
+                    <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                      {item.category}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">{item.description}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Version History & Rollback Modal */}
+      {showVersionDrawer && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full max-h-[80vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Published Version History</h3>
+              <button type="button" onClick={() => setShowVersionDrawer(false)} className="p-1.5 rounded-lg hover:bg-slate-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto space-y-2.5">
+              {versions.length === 0 ? (
+                <p className="text-sm text-slate-500 text-center py-8">
+                  No published snapshots yet. Click Publish Live to create version v1.
+                </p>
+              ) : (
+                versions.map((v) => (
+                  <div
+                    key={v.id}
+                    className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">
+                        Version v{v.version_number}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {new Date(v.created_at).toLocaleString("en-IN")}
+                      </div>
+                      {v.note && <div className="text-xs text-slate-600 mt-0.5">{v.note}</div>}
+                    </div>
+                    {canPublish && (
+                      <button
+                        type="button"
+                        onClick={() => handleRollback(v.id)}
+                        className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-lg hover:bg-blue-100"
+                      >
+                        Restore Draft
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

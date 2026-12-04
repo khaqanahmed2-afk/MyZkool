@@ -825,6 +825,9 @@ export interface AdmissionWizardPayload {
     fee_structure_id?: string;
     discount_concession?: string;
     previous_year_balance_rupees?: number;
+    previous_academic_year_id?: string | null;
+    previous_academic_year_label?: string;
+    previous_year_balance_remarks?: string;
   };
 }
 

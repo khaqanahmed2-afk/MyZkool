@@ -85,8 +85,10 @@ export interface StudentFeeSummaryMetrics {
   total_concessions_paise?: number;
   total_fees_paise: number;
   total_collected_paise: number;
+  actual_receipt_collections_paise?: number;
   total_pending_paise: number;
   total_advance_credit_paise?: number;
+  eligible_advance_credit_paise?: number;
   net_pending_paise?: number;
   total_overdue_paise: number;
   fully_paid_count: number;
@@ -148,24 +150,103 @@ export interface LedgerTransactionItem {
   }>;
 }
 
+export type FeeScheduleStatus =
+  | 'Paid'
+  | 'Unpaid'
+  | 'Partial'
+  | 'Overdue'
+  | 'Due Today'
+  | 'Upcoming'
+  | 'Waived'
+  | 'Cancelled';
+
 export interface FeeObligationBreakdownItem {
   id: string; // due_id
-  description: string; // e.g. "April 2026 Development Fee"
+  description: string; // e.g. "April 2026 Tuition Fee"
   category: string; // "Tuition", "Transport", "Exam", "Development", "Admission", "Annual"
   billing_period: string; // "April 2026", "2026–2027"
   academic_year: string;
+  term_id?: string | null;
+  invoice_no?: string | null;
+  source?: string;
   original_amount_paise: number; // gross_paise
   paid_paise: number;
   waived_paise: number; // concession_paise
   pending_paise: number; // balance_paise
   due_date: string;
-  status: 'Paid' | 'Unpaid' | 'Partial' | 'Overdue' | 'Waived';
+  status: FeeScheduleStatus;
   allocations: Array<{
     receipt_no: string;
     receipt_date: string;
     amount_paise: number;
     payment_mode?: string;
   }>;
+}
+
+export interface FeeBillingPeriodGroup {
+  period_key: string;
+  period_label: string;
+  period_start?: string | null;
+  due_date: string | null;
+  gross_paise: number;
+  concession_paise: number;
+  net_paise: number;
+  paid_paise: number;
+  balance_paise: number;
+  overdue_paise: number;
+  due_today_paise: number;
+  upcoming_paise: number;
+  status: 'Paid' | 'Overdue' | 'Due Today' | 'Partial' | 'Upcoming' | 'Waived';
+  items: FeeObligationBreakdownItem[];
+}
+
+export interface StudentRefundRecord {
+  id: string;
+  receipt_id?: string | null;
+  amount_paise: number;
+  reason: string;
+  status: string;
+  payment_mode?: string | null;
+  reference_no?: string | null;
+  created_at: string;
+  paid_at?: string | null;
+}
+
+export interface StudentAdditionalFinancialDetails {
+  transactions: LedgerTransactionItem[];
+  concessions: Array<{
+    id: string;
+    rule_name: string;
+    basis: string;
+    type: 'percent' | 'fixed';
+    value: number;
+    reason: string;
+    status: string;
+    applied_amount_paise: number;
+  }>;
+  transport_details: {
+    has_transport: boolean;
+    route_name?: string;
+    stop_name?: string;
+    service_type?: string;
+    effective_from?: string | null;
+    effective_to?: string | null;
+    status?: string;
+    monthly_fee_paise?: number;
+    total_billed_paise?: number;
+    total_paid_paise?: number;
+    total_pending_paise?: number;
+  };
+  advance_credits: Array<{
+    id: string;
+    amount_paise: number;
+    remaining_paise: number;
+    receipt_no?: string;
+    date?: string;
+    note?: string;
+  }>;
+  refunds: StudentRefundRecord[];
+  cancelled_items: FeeObligationBreakdownItem[];
 }
 
 export interface StudentLedgerDetails {
@@ -176,13 +257,25 @@ export interface StudentLedgerDetails {
     total_concessions_paise: number; // Approved concessions / waivers
     net_assessed_paise?: number; // Net applicable obligations (gross - concessions)
     total_payments_paise: number;
+    total_receipts_paise?: number;
+    receipt_count?: number;
+    receipt_allocated_paise?: number;
+    unreceipted_settlement_paise?: number;
     total_refunds_paise: number;
     closing_balance_paise: number;
     overdue_balance_paise: number;
+    due_today_balance_paise?: number;
+    upcoming_balance_paise?: number;
     advance_credits_paise?: number;
+    net_payable_after_credits_paise?: number;
+    oldest_unpaid_due_date?: string | null;
+    next_upcoming_due_date?: string | null;
+    overdue_days?: number;
+    as_of_date?: string;
   };
   transactions: LedgerTransactionItem[];
   fee_breakdown?: FeeObligationBreakdownItem[];
+  fee_schedule?: FeeBillingPeriodGroup[];
   dues?: StudentDue[];
   receipts?: import('./collection').FeeReceipt[];
   invoices: StudentInvoice[];
@@ -192,8 +285,13 @@ export interface StudentLedgerDetails {
     receipt_date: string;
     total_paise: number;
     payment_mode: PaymentMode;
+    status: 'active' | 'cancelled' | 'bounced';
+    reference_no?: string;
+    cancelled_at?: string | null;
+    cancel_reason?: string | null;
     collected_by_name?: string;
     remarks?: string;
+    receipt_record?: import('./collection').FeeReceipt;
     allocations?: Array<{
       due_id: string;
       due_description: string;
@@ -215,6 +313,10 @@ export interface StudentLedgerDetails {
     has_transport: boolean;
     route_name?: string;
     stop_name?: string;
+    service_type?: string;
+    effective_from?: string | null;
+    effective_to?: string | null;
+    status?: string;
     monthly_fee_paise?: number;
     total_billed_paise?: number;
     total_paid_paise?: number;
@@ -236,6 +338,10 @@ export interface StudentLedgerDetails {
     date?: string;
     note?: string;
   }>;
+  refunds?: StudentRefundRecord[];
+  cancelled_items?: FeeObligationBreakdownItem[];
+  academic_years?: Array<{ id: string; label: string; is_current: boolean }>;
+  additional_loaded?: boolean;
   unreceipted_settlement?: {
     total_settled_paise: number;
     status: 'legacy_settlement' | 'unbacked_allocations';

@@ -57,7 +57,17 @@ export type LedgerEntryType =
   | 'late_fee'
   | 'adjustment'
   | 'carry_forward'
-  | 'cancel_due';
+  | 'cancel_due'
+  | 'PREVIOUS_YEAR_BALANCE'
+  | 'previous_year_balance';
+
+export type PreviousBalanceEntrySource =
+  | 'ADMISSION_WIZARD'
+  | 'MANUAL_ENTRY'
+  | 'BULK_ENTRY'
+  | 'EXCEL_IMPORT'
+  | 'CARRY_FORWARD'
+  | 'LEGACY_MIGRATION';
 
 export type ApprovalKind =
   | 'discount'
@@ -198,6 +208,12 @@ export interface StudentDue {
   due_date: string;
   status: DueStatus;
   invoice_no?: string | null;
+  original_gross_paise?: number | null;
+  entry_source?: PreviousBalanceEntrySource | null;
+  source_academic_year_id?: string | null;
+  source_academic_year_label?: string | null;
+  original_receivable_id?: string | null;
+  idempotency_key?: string | null;
   created_at: string;
   updated_at?: string;
   created_by?: string | null;
@@ -286,6 +302,24 @@ export interface ConcessionSummaryMetrics {
   pendingCount: number;
   scheduledCount: number;
   totalCount: number;
+  totalWaiversPaise?: number;
+  waivedStudentsCount?: number;
+  waivedDuesCount?: number;
+}
+
+export interface DirectFeeWaiverSummary {
+  student_id: string;
+  student_name: string;
+  admission_no: string;
+  class_name: string;
+  section_name?: string;
+  academic_year_id: string;
+  is_rte: boolean;
+  waived_dues_count: number;
+  gross_paise: number;
+  concession_paise: number;
+  net_paise: number;
+  reason_summary: string;
 }
 
 export interface ConcessionFilters {

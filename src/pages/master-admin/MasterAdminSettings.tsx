@@ -28,7 +28,7 @@ export const MasterAdminSettings: React.FC = () => {
   // Form states for settings
   const [brandingForm, setBrandingForm] = useState({
     platformName: "MyZkool SaaS",
-    supportEmail: "support@myzkool.com",
+    supportEmail: "support@myzkool.in",
     tagline: "Next-Gen Multi-Tenant School Management Platform",
     logoUrl: "/logo.svg",
   });
@@ -259,7 +259,7 @@ export const MasterAdminSettings: React.FC = () => {
               </div>
             </div>
             <div className="text-xs text-slate-600 space-y-1.5 bg-slate-50 p-3 rounded-lg border border-slate-100">
-              <p><strong>From Address:</strong> noreply@myzkool.com</p>
+              <p><strong>From Address:</strong> noreply@myzkool.in</p>
               <p><strong>Sender Name:</strong> MyZkool Platform Notifications</p>
               <p><strong>Daily Tier Quota:</strong> 50,000 emails/day</p>
             </div>

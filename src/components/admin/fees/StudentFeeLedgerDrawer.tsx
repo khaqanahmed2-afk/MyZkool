@@ -7,15 +7,12 @@ interface StudentFeeLedgerDrawerProps {
   studentId: string | null;
   schoolId: string;
   schoolName: string;
-  onCollectPayment: (studentId: string) => void;
+  academicYearId?: string;
+  onCollectPayment: (studentId: string, academicYearId?: string) => void;
 }
 
 /**
- * Slide-over Drawer for Student Fee Ledger Experience
- *
- * Implements a clean, responsive slide-over drawer that hosts the production-ready
- * StudentFeeLedgerView with full accounting reconciliation, tab navigation,
- * and integrated payment collection workflow.
+ * Slide-over Drawer for Student Fee Management Experience
  */
 export function StudentFeeLedgerDrawer({
   isOpen,
@@ -23,9 +20,9 @@ export function StudentFeeLedgerDrawer({
   studentId,
   schoolId,
   schoolName,
+  academicYearId,
   onCollectPayment,
 }: StudentFeeLedgerDrawerProps) {
-  // Listen for Escape key to close drawer
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -41,21 +38,19 @@ export function StudentFeeLedgerDrawer({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Student Fee Ledger Drawer"
+      aria-label="Student Fee Management Drawer"
       className="fixed inset-0 z-50 overflow-hidden bg-slate-900/50 backdrop-blur-xs flex justify-end animate-in fade-in duration-200"
       onClick={onClose}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
     >
       <div
-        className="relative w-full max-w-4xl lg:max-w-5xl bg-white shadow-2xl h-full flex flex-col transform transition-transform ease-out duration-300 animate-in slide-in-from-right duration-200"
+        className="relative w-full max-w-4xl lg:max-w-5xl bg-white shadow-2xl h-full flex flex-col animate-in slide-in-from-right duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         <StudentFeeLedgerView
           studentId={studentId}
           schoolId={schoolId}
           schoolName={schoolName}
+          academicYearId={academicYearId}
           onCollectPayment={onCollectPayment}
           mode="drawer"
           showHeader={true}

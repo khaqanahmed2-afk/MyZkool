@@ -149,6 +149,7 @@ async function runTestSuite() {
     academic_year_id: yearId,
     fee_head_id: "Tuition Fee",
     term_id: "term-apr",
+    invoice_no: "INV-2026-001",
     source: "structure",
     due_date: "2025-04-10",
     gross_paise: 1500000, // ₹15,000
@@ -168,6 +169,7 @@ async function runTestSuite() {
     academic_year_id: yearId,
     fee_head_id: "Exam Fee",
     term_id: "term-jul",
+    invoice_no: "INV-2026-002",
     source: "structure",
     due_date: "2025-07-10",
     gross_paise: 1200000, // ₹12,000

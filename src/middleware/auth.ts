@@ -11,6 +11,7 @@
  */
 
 import type { Request, Response, NextFunction } from "express";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
 
 export interface AuthenticatedUser {
@@ -18,6 +19,7 @@ export interface AuthenticatedUser {
   email?: string;
   role?: string;
   school_id: string;
+  extra_permissions?: string[];
 }
 
 declare global {
@@ -28,8 +30,26 @@ declare global {
       userRole?: string;
       userPermissions?: string[];
       schoolPlan?: any;
+      supabaseClient?: SupabaseClient;
     }
   }
+}
+
+function createScopedSupabaseClient(token: string): SupabaseClient {
+  const url = process.env.VITE_SUPABASE_URL;
+  const key = process.env.VITE_SUPABASE_ANON_KEY;
+  if (!url || !key) return supabase;
+  return createClient(url, key, {
+    global: {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    },
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
 }
 
 /**
@@ -96,8 +116,9 @@ export async function requireSchoolContext(req: Request, res: Response, next: Ne
       });
     }
 
-    // 4. Verify token with Supabase Auth
-    const { data: authData, error: authErr } = await supabase.auth.getUser(token);
+    // 4. Verify token with Supabase Auth & create RLS-scoped client
+    const reqClient = createScopedSupabaseClient(token);
+    const { data: authData, error: authErr } = await reqClient.auth.getUser(token);
     if (authErr || !authData?.user) {
       return res.status(401).json({
         code: "INVALID_TOKEN",
@@ -107,36 +128,52 @@ export async function requireSchoolContext(req: Request, res: Response, next: Ne
 
     const authUser = authData.user;
 
-    // 5. Resolve user's profile and confirmed school_id from PostgreSQL
+    // 5. Resolve user's profile and confirmed school_id from PostgreSQL (never trust user_metadata)
     let schoolId: string | null = null;
     let userRole = "school_admin";
+    let extraPermissions: string[] = [];
 
-    // Attempt lookup from profiles table
-    const { data: profile } = await supabase
+    // Attempt lookup from profiles table using authenticated RLS client
+    const { data: profile } = await reqClient
       .from("profiles")
-      .select("id, school_id, role, full_name, email")
+      .select("id, school_id, role, full_name, email, custom_permissions")
       .eq("auth_id", authUser.id)
       .maybeSingle();
 
     if (profile?.school_id) {
       schoolId = profile.school_id;
       userRole = profile.role || userRole;
+      if (Array.isArray((profile as any).custom_permissions)) {
+        extraPermissions = (profile as any).custom_permissions;
+      }
     } else {
-      // Fallback: Check if user is the creator of a school
-      const { data: school } = await supabase
-        .from("schools")
-        .select("id")
-        .eq("created_by", authUser.id)
+      // Fallback: Check school_members or schools.created_by
+      const { data: membership } = await reqClient
+        .from("school_members")
+        .select("school_id, role, extra_permissions")
+        .eq("user_id", authUser.id)
+        .eq("active", true)
+        .limit(1)
         .maybeSingle();
 
-      if (school?.id) {
-        schoolId = school.id;
-      }
-    }
+      if (membership?.school_id) {
+        schoolId = membership.school_id;
+        userRole = membership.role || userRole;
+        if (Array.isArray(membership.extra_permissions)) {
+          extraPermissions = membership.extra_permissions;
+        }
+      } else {
+        const { data: school } = await reqClient
+          .from("schools")
+          .select("id")
+          .eq("created_by", authUser.id)
+          .limit(1)
+          .maybeSingle();
 
-    // Also check JWT user_metadata as last fallback if profile row not yet created
-    if (!schoolId && authUser.user_metadata?.school_id) {
-      schoolId = authUser.user_metadata.school_id;
+        if (school?.id) {
+          schoolId = school.id;
+        }
+      }
     }
 
     if (!schoolId) {
@@ -162,12 +199,14 @@ export async function requireSchoolContext(req: Request, res: Response, next: Ne
       });
     }
 
-    // 7. Attach verified context to request
+    // 7. Attach verified context & RLS client to request
+    req.supabaseClient = reqClient;
     req.user = {
       id: authUser.id,
       email: authUser.email,
       role: userRole,
       school_id: schoolId,
+      extra_permissions: extraPermissions,
     };
     req.schoolId = schoolId;
     req.userRole = userRole;

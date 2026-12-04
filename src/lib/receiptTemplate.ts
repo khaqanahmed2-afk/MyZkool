@@ -386,6 +386,7 @@ export function generateReceiptHTML(
   <title>Receipt - ${escapeHtml(receipt.receipt_no)}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --theme-primary: ${theme.primary}; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Courier New", monospace;
       font-size: 11px;
@@ -531,14 +532,18 @@ export function generateReceiptHTML(
     const transportBadge = isTransport
       ? `<span style="background: #E0E7FF; color: #3730A3; font-size: 9.5px; font-weight: 600; padding: 2px 7px; border-radius: 9999px; margin-left: 8px; vertical-align: middle;">Transport</span>`
       : "";
+    const invoiceTag = row.invoice_no
+      ? `<span style="background: #F1F5F9; color: #475569; font-size: 9.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px; margin-left: 6px; font-family: monospace;">${escapeHtml(row.invoice_no)}</span>`
+      : "";
     const period = row.term_name || applicableMonthStr;
 
     return `
       <tr>
         <td style="padding: 9px 12px; text-align: center; color: #475569; font-size: 11px; border-bottom: 1px solid #E2E8F0;">${idx + 1}</td>
         <td style="padding: 9px 12px; font-weight: 700; color: #0F172A; font-size: 11.5px; border-bottom: 1px solid #E2E8F0;">
-          ${escapeHtml(row.fee_particulars)} ${transportBadge}
-          ${row.concession_paise > 0 ? `<div style="font-size: 9.5px; color: #047857; font-weight: 500;">(Concession: -${fmtPaise(row.concession_paise)})</div>` : ''}
+          ${escapeHtml(row.fee_particulars)} ${transportBadge} ${invoiceTag}
+          ${row.concession_paise > 0 ? `<div style="font-size: 9.5px; color: #047857; font-weight: 500;">Gross: ${fmtPaise(row.gross_paise)} · Concession: -${fmtPaise(row.concession_paise)} · Net: ${fmtPaise(row.net_paise)}</div>` : ""}
+          ${row.outstanding_paise > 0 ? `<div style="font-size: 9.5px; color: #B45309; font-weight: 500;">Billed: ${fmtPaise(row.net_paise)} · Remaining Due: ${fmtPaise(row.outstanding_paise)}</div>` : ""}
         </td>
         <td style="padding: 9px 12px; color: #334155; font-size: 11px; border-bottom: 1px solid #E2E8F0;">${escapeHtml(period)}</td>
         <td style="padding: 9px 12px; text-align: right; font-weight: 700; color: #0F172A; font-variant-numeric: tabular-nums; font-size: 12px; border-bottom: 1px solid #E2E8F0;">${fmtPaise(row.amount_paid_paise)}</td>
@@ -761,6 +766,13 @@ export function generateReceiptHTML(
       border-radius: 6px;
       overflow: hidden;
       border: 1px solid #E2E8F0;
+    }
+    table.receipt-table thead {
+      display: table-header-group;
+    }
+    table.receipt-table tr, .signatures-wrapper {
+      page-break-inside: avoid;
+      break-inside: avoid;
     }
     table.receipt-table thead tr {
       background: ${theme.tableHeaderBg};
@@ -989,7 +1001,7 @@ export function generateReceiptHTML(
         `) : ''}
 
         <div class="school-header-info">
-          ${showSchoolName ? `<div class="school-title">${escapeHtml(schoolDetails.name || "Peace Convent School")}</div>` : ''}
+          ${showSchoolName ? `<div class="school-title">${escapeHtml(schoolDetails.name || "School")}</div>` : ''}
           ${(showAddress && schoolDetails.address) ? `<div class="school-addr">${escapeHtml(schoolDetails.address)}</div>` : ''}
           ${(showPhone || showEmail) ? `
             <div class="school-contacts">
@@ -1015,7 +1027,7 @@ export function generateReceiptHTML(
       <div class="receipt-title-box">
         <div class="receipt-main-title">
           ${escapeHtml((headerTitle && headerTitle !== "Official Fee Receipt") ? headerTitle.toUpperCase() : "FEE PAYMENT RECEIPT")}
-          ${showDuplicateStamp ? '<span style="font-size: 9px; background: #FEF2F2; color: #DC2626; border: 1px solid #FECACA; padding: 2px 6px; border-radius: 4px; font-weight: 700; margin-left: 6px; vertical-align: middle;">DUPLICATE</span>' : ''}
+          ${showDuplicateStamp ? '<span style="font-size: 9px; background: #FEF2F2; color: #DC2626; border: 1px solid #FECACA; padding: 2px 6px; border-radius: 4px; font-weight: 700; margin-left: 6px; vertical-align: middle;">DUPLICATE COPY</span>' : ''}
         </div>
         <div class="receipt-sub-title">Receipt for fee payment received from student.</div>
       </div>
@@ -1096,6 +1108,12 @@ export function generateReceiptHTML(
 
     <!-- 3. Fee Allocation Table -->
     ${showFeeAllocation ? `
+    ${(options?.totalInvoicePaise && options.totalInvoicePaise > 0) || options?.invoiceNo ? `
+    <div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; color:#475569; margin: 4px 2px;">
+      <span>${options?.invoiceNo ? `Invoice Ref: <strong style="color:#0F172A;">${escapeHtml(options.invoiceNo)}</strong>` : "Fee Allocation"}</span>
+      ${options?.totalInvoicePaise && options.totalInvoicePaise > 0 ? `<span>Total Invoice Amount: <strong style="color:#0F172A;">${fmtPaise(options.totalInvoicePaise)}</strong></span>` : ""}
+    </div>
+    ` : ""}
     <table class="receipt-table">
       <thead>
         <tr>

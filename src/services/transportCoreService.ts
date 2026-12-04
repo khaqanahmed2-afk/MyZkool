@@ -739,7 +739,7 @@ export function generateDriverAppInvite(
   const cleanPhone = staff.phone.replace(/\D/g, "");
   const targetPhone = cleanPhone.startsWith("91") ? cleanPhone : `91${cleanPhone}`;
 
-  const message = `Hello ${staff.full_name}, you have been invited to access the MyZkool Driver App for ${schoolName}. Sign in securely using your registered mobile number ${staff.phone} and OTP: https://myzkool.com/driver/login?invite=${inviteToken}`;
+  const message = `Hello ${staff.full_name}, you have been invited to access the MyZkool Driver App for ${schoolName}. Sign in securely using your registered mobile number ${staff.phone} and OTP: https://myzkool.in/driver/login?invite=${inviteToken}`;
   const whatsappUrl = `https://wa.me/${targetPhone}?text=${encodeURIComponent(message)}`;
 
   return { inviteToken, whatsappUrl, message };

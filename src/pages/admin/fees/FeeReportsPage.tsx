@@ -2,49 +2,36 @@
  * FeeReportsPage — /admin/fees/reports
  * Production-ready Financial Dashboard & Collection Analytics.
  *
- * Implements:
- * - Breadcrumb: Fee Management > Reports
- * - Header actions: Export PDF, Export Excel, Print, Primary green Generate Report
- * - Global Filters: Academic Year, Date Range, Class, Section, Fee Category, More Filters
- * - 5 Financial Summary KPI Cards (Billed, Collected, Outstanding, Discounts, Collection Rate)
- * - Collection Trend Chart (Triple grouped bars + Collection Rate polyline overlay with dual Y-axes)
- * - Donut Chart: Fee Collection by Payment Method (UPI, Cash, Bank Transfer, Online, Cheque)
- * - Class-wise Collection Summary Table with Export & View All
- * - Outstanding Dues by Aging Histogram with Export
- * - Top Students with Outstanding Dues with Action Drawer/Ledger links
- * - Recent Fee Transactions with Receipt Modal & Payment Method breakdown
- * - Comprehensive multi-section CSV/Excel export & printable PDF generation
+ * Uses dynamic school data (academic years, classes, sections, fee heads)
+ * and authoritative reconciliation metrics:
+ * - Gross Fees - Concessions/Waivers = Net Billed Demand
+ * - Paid Against Fees + Available Advance Credit = Actual Collections (Active Receipts)
+ * - Gross Outstanding - Eligible Advance Credit = Net Payable Outstanding
  */
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import {
   FileText,
   FileSpreadsheet,
   Printer,
-  BarChart3,
   Calendar,
-  Filter,
   SlidersHorizontal,
   ChevronDown,
   Download,
   MoreHorizontal,
-  TrendingUp,
-  TrendingDown,
   IndianRupee,
   Briefcase,
   AlertCircle,
-  Tag,
+  Percent,
   RotateCcw,
   CheckCircle2,
   ExternalLink,
   CreditCard,
   User,
   X,
-  Search,
-  Sparkles,
-  Layers,
   ArrowRight,
+  RefreshCw,
 } from "lucide-react";
 import { useAuth } from "../../../context/AuthContext";
 import {
@@ -55,18 +42,21 @@ import {
   generateFeeReportPrintHTML,
   FeeReportsDashboardData,
   FeeReportFilters,
-  CollectionTrendPoint,
-  PaymentMethodBreakdown,
-  ClassCollectionSummary,
-  AgingBucketSummary,
-  TopOutstandingStudent,
   RecentTransactionRow,
 } from "../../../services/feeReportsService";
-import { formatPaiseCompact } from "../../../lib/amountInWords";
+import { getTodayIST } from "../../../services/feeCalculationService";
+import {
+  getPreviousYearBalancesDashboard,
+  exportPreviousYearBalanceReportExcel,
+  generatePreviousYearReportPrintHTML,
+  type PreviousBalanceDashboardData,
+} from "../../../services/previousFeeBalanceService";
+import { formatPaiseCompact, formatPaise } from "../../../lib/amountInWords";
 import { ReceiptDetailsModal } from "../../../components/admin/fees/ReceiptDetailsModal";
+import { FeePageHeader, FeeSummaryCard, FeeStatusBadge } from "../../../components/admin/fees/shared/FeeUI";
 import type { EnrichedTransaction } from "../../../services/feeCollectionsQueryService";
 
-// ─── Format Currency Helper ───────────────────────────────────────────────────
+type ReportTab = "overview" | "classes" | "outstanding" | "transactions" | "previous_year";
 
 function fmtRupees(paise: number): string {
   return formatPaiseCompact(paise);
@@ -78,29 +68,31 @@ function fmtLakhs(amount: number): string {
   if (lakhs >= 1) {
     return Number.isInteger(lakhs) ? `₹${lakhs}L` : `₹${lakhs.toFixed(1)}L`;
   }
-  return `₹${(amount / 1000).toFixed(0)}K`;
+  return `₹${Math.round(amount / 1000)}K`;
 }
 
-// ─── Component ────────────────────────────────────────────────────────────────
-
 export default function FeeReportsPage() {
-  const { schoolId, school } = useAuth();
+  const { schoolId, school, currentAcademicYear } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
-  // Loading & Error States
   const [loading, setLoading] = useState(true);
-  const [generating, setGenerating] = useState(false);
-  const errorRef = useRef<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<FeeReportsDashboardData | null>(null);
+  const [prevYearReport, setPrevYearReport] = useState<PreviousBalanceDashboardData | null>(null);
+  const [activeTab, setActiveTab] = useState<ReportTab>(() =>
+    location.pathname.includes("previous-year-balance") ? "previous_year" : "overview"
+  );
 
-  // Filters State
-  const [academicYearId, setAcademicYearId] = useState<string>("");
+  // Filters State (sync immediately to currentAcademicYear)
+  const [academicYearId, setAcademicYearId] = useState<string>(currentAcademicYear?.id || "");
   const [dateRangePreset, setDateRangePreset] = useState<string>("apr_mar");
   const [selectedClassId, setSelectedClassId] = useState<string>("all");
   const [selectedSectionId, setSelectedSectionId] = useState<string>("all");
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("all");
 
-  // Advanced "More Filters" Modal State
+  // Advanced Filters Modal
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>("all");
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<string>("all");
@@ -109,37 +101,40 @@ export default function FeeReportsPage() {
   const [customStartDate, setCustomStartDate] = useState<string>("");
   const [customEndDate, setCustomEndDate] = useState<string>("");
 
-  // Granularity for Trend Chart
+  // Chart & UI state
   const [trendGranularity, setTrendGranularity] = useState<"daily" | "weekly" | "monthly">("monthly");
   const [hoveredTrendIdx, setHoveredTrendIdx] = useState<number | null>(null);
-
-  // All Classes Modal State
-  const [showAllClassesModal, setShowAllClassesModal] = useState(false);
-
-  // Modals & Drawers
+  const [showExportMenu, setShowExportMenu] = useState(false);
   const [selectedTransactionForModal, setSelectedTransactionForModal] = useState<EnrichedTransaction | null>(null);
-  const [collectDrawerOpen, setCollectDrawerOpen] = useState(false);
-  const [collectInitialStudentId, setCollectInitialStudentId] = useState<string | undefined>(undefined);
   const [openStudentMenuId, setOpenStudentMenuId] = useState<string | null>(null);
-
-  // Toast / feedback message
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (currentAcademicYear?.id && !academicYearId) {
+      setAcademicYearId(currentAcademicYear.id);
+    }
+  }, [currentAcademicYear?.id, academicYearId]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Close menus on outside click
   useEffect(() => {
     const handleDocClick = () => {
       setOpenStudentMenuId(null);
+      setShowExportMenu(false);
     };
     document.addEventListener("click", handleDocClick);
     return () => document.removeEventListener("click", handleDocClick);
   }, []);
 
-  // Compute Active Advanced Filters Count
+  const filteredSections = useMemo(() => {
+    if (!data?.availableSections) return [];
+    if (selectedClassId === "all") return data.availableSections;
+    return data.availableSections.filter((s) => s.class_id === selectedClassId);
+  }, [data?.availableSections, selectedClassId]);
+
   const activeAdvancedFilterCount = useMemo(() => {
     let count = 0;
     if (paymentMethodFilter !== "all") count++;
@@ -150,132 +145,150 @@ export default function FeeReportsPage() {
     return count;
   }, [paymentMethodFilter, invoiceStatusFilter, concessionTypeFilter, agingFilter, customStartDate, customEndDate]);
 
-  // Load Data
-  const loadReports = useCallback(async (isRefresh = false) => {
-    if (!schoolId) return;
-    if (isRefresh) {
-      setGenerating(true);
-    } else {
-      setLoading(true);
-    }
-    errorRef.current = null;
+  const hasAnyFilter =
+    selectedClassId !== "all" ||
+    selectedSectionId !== "all" ||
+    selectedCategoryId !== "all" ||
+    dateRangePreset !== "apr_mar" ||
+    activeAdvancedFilterCount > 0;
 
-    try {
-      const filters: FeeReportFilters = {
-        academic_year_id: academicYearId !== "all" ? academicYearId : undefined,
-        class_id: selectedClassId !== "all" ? selectedClassId : undefined,
-        section_id: selectedSectionId !== "all" ? selectedSectionId : undefined,
-        fee_category_id: selectedCategoryId !== "all" ? selectedCategoryId : undefined,
-        payment_method: paymentMethodFilter !== "all" ? paymentMethodFilter : undefined,
-        invoice_status: invoiceStatusFilter !== "all" ? invoiceStatusFilter : undefined,
-        concession_type: concessionTypeFilter !== "all" ? concessionTypeFilter : undefined,
-        aging_bucket: agingFilter !== "all" ? agingFilter : undefined,
-        date_range: dateRangePreset as any,
-        start_date: customStartDate || undefined,
-        end_date: customEndDate || undefined,
-      };
+  const loadReports = useCallback(
+    async (isRefresh = false) => {
+      if (!schoolId) return;
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
 
-      const result = await getFeeReportsDashboardData(schoolId, filters, trendGranularity);
-      setData(result);
-      if (!academicYearId && result.availableAcademicYears && result.availableAcademicYears.length > 0) {
-        const cur = result.availableAcademicYears.find((y) => y.is_current) || result.availableAcademicYears[0];
-        if (cur?.id) setAcademicYearId(cur.id);
+      try {
+        const filters: FeeReportFilters = {
+          academic_year_id: academicYearId && academicYearId !== "all" ? academicYearId : undefined,
+          class_id: selectedClassId !== "all" ? selectedClassId : undefined,
+          section_id: selectedSectionId !== "all" ? selectedSectionId : undefined,
+          fee_category_id: selectedCategoryId !== "all" ? selectedCategoryId : undefined,
+          payment_method: paymentMethodFilter !== "all" ? paymentMethodFilter : undefined,
+          invoice_status: invoiceStatusFilter !== "all" ? invoiceStatusFilter : undefined,
+          concession_type: concessionTypeFilter !== "all" ? concessionTypeFilter : undefined,
+          aging_bucket: agingFilter !== "all" ? agingFilter : undefined,
+          date_range: dateRangePreset as any,
+          start_date: customStartDate || undefined,
+          end_date: customEndDate || undefined,
+        };
+
+        const result = await getFeeReportsDashboardData(schoolId, filters, trendGranularity);
+        setData(result);
+        if (!academicYearId && result.availableAcademicYears.length > 0) {
+          const cur = result.availableAcademicYears.find((y) => y.is_current) || result.availableAcademicYears[0];
+          if (cur?.id) setAcademicYearId(cur.id);
+        }
+        if (isRefresh) {
+          showToast("Report data refreshed.");
+        }
+      } catch (err: any) {
+        console.error("Error loading fee reports:", err);
+        setError(err?.message || "Failed to load fee reports from database.");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-      if (isRefresh) {
-        showToast("Fee reports successfully recalculated and refreshed.");
-      }
-    } catch (err: any) {
-      console.error("Error loading fee reports:", err);
-      errorRef.current = err?.message || "Failed to load fee reports data.";
-    } finally {
-      setLoading(false);
-      setGenerating(false);
-    }
-  }, [
-    schoolId,
-    academicYearId,
-    selectedClassId,
-    selectedSectionId,
-    selectedCategoryId,
-    paymentMethodFilter,
-    invoiceStatusFilter,
-    concessionTypeFilter,
-    agingFilter,
-    dateRangePreset,
-    customStartDate,
-    customEndDate,
-    trendGranularity,
-  ]);
+    },
+    [
+      schoolId,
+      academicYearId,
+      selectedClassId,
+      selectedSectionId,
+      selectedCategoryId,
+      paymentMethodFilter,
+      invoiceStatusFilter,
+      concessionTypeFilter,
+      agingFilter,
+      dateRangePreset,
+      customStartDate,
+      customEndDate,
+      trendGranularity,
+    ]
+  );
 
   useEffect(() => {
     loadReports(false);
   }, [loadReports]);
 
-  // Export PDF Handler
+  useEffect(() => {
+    if (!schoolId) return;
+    getPreviousYearBalancesDashboard(schoolId, {
+      currentAcademicYearId: academicYearId || "all",
+      classId: selectedClassId,
+      sectionId: selectedSectionId,
+    })
+      .then((res) => setPrevYearReport(res))
+      .catch(() => {});
+  }, [schoolId, academicYearId, selectedClassId, selectedSectionId]);
+
+  const currentYearLabel = useMemo(() => {
+    const match = data?.availableAcademicYears.find((y) => y.id === academicYearId);
+    return match?.name || currentAcademicYear?.label || "Current Session";
+  }, [data?.availableAcademicYears, academicYearId, currentAcademicYear]);
+
+  const selectedClassName = useMemo(() => {
+    if (selectedClassId === "all") return "All Classes";
+    return data?.availableClasses.find((c) => c.id === selectedClassId)?.name || "Selected Class";
+  }, [data?.availableClasses, selectedClassId]);
+
+  const filterSummaryText = `${currentYearLabel} · ${dateRangePreset === "apr_mar" ? "Full Academic Session" : dateRangePreset} · ${selectedClassName}`;
+
+  const downloadCSV = (csvContent: string, filename: string, toastText: string) => {
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(toastText);
+  };
+
   const handleExportPDF = () => {
     if (!data) return;
-    const schoolName = school?.name || "Sunrise International School";
-    const filterDesc = `${dateRangePreset === "apr_mar" ? "Apr 2025 - Mar 2026" : dateRangePreset} | Class: ${selectedClassId}`;
-    const html = generateFeeReportPrintHTML(data, schoolName, filterDesc);
-
+    const schoolName = school?.name || "School Fee Report";
+    const html = generateFeeReportPrintHTML(data, schoolName, filterSummaryText);
     const win = window.open("", "_blank");
     if (win) {
       win.document.write(html);
       win.document.close();
       win.focus();
-      setTimeout(() => {
-        win.print();
-      }, 300);
+      setTimeout(() => win.print(), 300);
     }
   };
 
-  // Export Excel Handler
   const handleExportExcel = () => {
     if (!data) return;
-    const schoolName = school?.name || "Sunrise International School";
-    const filterDesc = `Academic Year: ${academicYearId}, Range: ${dateRangePreset}, Class: ${selectedClassId}`;
-    const csvContent = exportFeeReportsExcel(data, schoolName, filterDesc);
-
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Fee_Reports_${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("Financial report exported to Excel CSV format.");
+    const schoolName = school?.name || "School Fee Report";
+    const csv = exportFeeReportsExcel(data, schoolName, filterSummaryText);
+    downloadCSV(csv, `Fee_Report_${getTodayIST()}.csv`, "Full financial report exported to CSV.");
   };
 
-  // Export Class-wise Handler
   const handleExportClassWise = () => {
     if (!data) return;
-    const csvContent = exportClassWiseCSV(data.classSummaries);
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Class_Wise_Collections_${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("Class-wise collection report exported.");
+    downloadCSV(
+      exportClassWiseCSV(data.classSummaries),
+      `Class_Wise_Collections_${getTodayIST()}.csv`,
+      "Class-wise summary exported to CSV."
+    );
   };
 
-  // Export Aging Handler
   const handleExportAging = () => {
     if (!data) return;
-    const csvContent = exportAgingCSV(data.agingAnalysis);
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Aging_Analysis_${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("Aging analysis report exported.");
+    downloadCSV(
+      exportAgingCSV(data.agingAnalysis),
+      `Overdue_Aging_${getTodayIST()}.csv`,
+      "Aging analysis exported to CSV."
+    );
   };
 
-  // Open Receipt Details Modal
   const handleOpenReceiptModal = (row: RecentTransactionRow) => {
+    const invs =
+      row.invoice_ref && row.invoice_ref !== "Advance Deposit"
+        ? row.invoice_ref.split(",").map((s) => s.trim()).filter(Boolean)
+        : [];
     const enriched: EnrichedTransaction = {
       id: row.receipt_id,
       receipt_id: row.receipt_id,
@@ -287,9 +300,9 @@ export default function FeeReportsPage() {
       student_name: row.student_name,
       admission_no: row.admission_no,
       initials: row.student_name.slice(0, 2).toUpperCase(),
-      class_name: "Class",
+      class_name: "",
       section_name: "",
-      invoice_numbers: [row.invoice_ref],
+      invoice_numbers: invs,
       amount_paise: row.amount_paise,
       formatted_amount: fmtRupees(row.amount_paise),
       payment_method: row.payment_method.toLowerCase() as any,
@@ -298,12 +311,6 @@ export default function FeeReportsPage() {
     setSelectedTransactionForModal(enriched);
   };
 
-  // Open Collect Fee Counter for student (Full-page counter)
-  const handleOpenCollectForStudent = (studentId: string) => {
-    navigate(`/admin/fees/collect?student=${encodeURIComponent(studentId)}`);
-  };
-
-  // Reset all filters
   const handleResetFilters = () => {
     setSelectedClassId("all");
     setSelectedSectionId("all");
@@ -316,108 +323,192 @@ export default function FeeReportsPage() {
     setCustomEndDate("");
     setDateRangePreset("apr_mar");
     setShowMoreFilters(false);
-    showToast("All reporting filters have been reset.");
+    showToast("Filters reset.");
   };
 
+  const classTotals = useMemo(() => {
+    const rows = data?.classSummaries || [];
+    return rows.reduce(
+      (acc, c) => ({
+        billed: acc.billed + c.total_billed_paise,
+        collected: acc.collected + c.collected_paise,
+        outstanding: acc.outstanding + c.outstanding_paise,
+        withDues: acc.withDues + c.students_with_dues_count,
+        students: acc.students + c.total_students_count,
+      }),
+      { billed: 0, collected: 0, outstanding: 0, withDues: 0, students: 0 }
+    );
+  }, [data?.classSummaries]);
+
+  const maxAgingPaise = useMemo(
+    () => Math.max(...(data?.agingAnalysis.map((a) => a.amount_paise) || [0]), 10000),
+    [data?.agingAnalysis]
+  );
+
+  const summary = data?.summary;
+  const allocatedPaidPaise = summary?.total_allocated_paid_paise ?? summary?.total_collected_paise ?? 0;
+  const advCreditPaise = summary?.available_advance_credit_paise ?? 0;
+  const settlementPct = summary?.fee_settlement_rate_pct ?? summary?.collection_rate_pct ?? 0;
+
   return (
-    <div className="space-y-6 pb-12 text-[#141A2E] font-sans">
-      {/* Toast Notification */}
+    <div className="space-y-5 pb-12 text-[#141A2E] font-sans">
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#141A2E] text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-lg border border-slate-700 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-3 duration-200">
+        <div className="fixed bottom-6 right-6 z-50 bg-[#141A2E] text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-lg border border-slate-700 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* ─── 1. Header & Navigation ────────────────────────────────────────── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          {/* Breadcrumb */}
-          <div className="flex items-center gap-2 text-xs font-medium text-[#5B6478] mb-1">
-            <span className="hover:text-[#2158E0] transition-colors">Fee Management</span>
-            <span className="text-slate-300">›</span>
-            <span className="text-[#141A2E] font-semibold">Reports</span>
+      {/* Header */}
+      <FeePageHeader
+        title="Fee Reports & Analytics"
+        subtitle="Authoritative collection totals, class recovery, overdue aging, and audit statements."
+        actions={
+          <div className="flex items-center gap-2">
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setShowExportMenu((v) => !v)}
+                disabled={!data}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E6EAF3] bg-white text-xs font-semibold text-[#141A2E] hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5 text-[#2158E0]" />
+                <span>Export</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+
+              {showExportMenu && (
+                <div className="absolute right-0 top-full mt-1.5 w-52 bg-white border border-[#E6EAF3] rounded-xl shadow-lg z-30 p-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleExportExcel();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Full Statement (CSV)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleExportClassWise();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Class-Wise Summary (CSV)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleExportAging();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Overdue Aging (CSV)</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleExportPDF();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-rose-600" />
+                    <span>Save PDF Statement</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      window.print();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Print Current View</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => loadReports(true)}
+              disabled={refreshing || loading}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2158E0] hover:bg-[#1946B8] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              <span>{refreshing ? "Refreshing..." : "Refresh"}</span>
+            </button>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#141A2E] tracking-tight font-display">
-            Fee Reports
-          </h1>
-          <p className="text-xs sm:text-sm text-[#5B6478] mt-0.5">
-            Financial overview and collection analytics.
-          </p>
-        </div>
+        }
+      />
 
-        {/* Top Actions */}
-        <div className="flex items-center gap-2 flex-wrap">
+      {/* Error State Banner */}
+      {error && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-rose-800 font-medium">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{error}</span>
+          </div>
           <button
             type="button"
-            onClick={handleExportPDF}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors shadow-2xs cursor-pointer"
+            onClick={() => loadReports(false)}
+            className="px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer shrink-0"
           >
-            <FileText className="w-3.5 h-3.5 text-slate-500" />
-            <span>Export PDF</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors shadow-2xs cursor-pointer"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
-            <span>Export Excel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors shadow-2xs cursor-pointer"
-          >
-            <Printer className="w-3.5 h-3.5 text-slate-500" />
-            <span>Print</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => loadReports(true)}
-            disabled={generating}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] active:bg-[#14532D] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-75"
-          >
-            <BarChart3 className={`w-4 h-4 ${generating ? "animate-pulse" : ""}`} />
-            <span>{generating ? "Generating..." : "Generate Report"}</span>
+            Retry
           </button>
         </div>
-      </div>
+      )}
 
-      {/* ─── 2. Global Filters Toolbar ─────────────────────────────────────── */}
+      {/* Global Filters */}
       <div className="bg-white border border-[#E6EAF3] rounded-2xl p-3.5 sm:p-4 shadow-2xs">
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
-          {/* Academic Year */}
           <div>
-            <label htmlFor="feereportspage-academic-year" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+            <label htmlFor="feereportspage-academic-year" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
               Academic Year
             </label>
-            <select id="feereportspage-academic-year" aria-label="Academic Year"
+            <select
+              id="feereportspage-academic-year"
+              aria-label="Academic Year"
               value={academicYearId}
               onChange={(e) => setAcademicYearId(e.target.value)}
-              className="w-full text-xs font-medium text-[#141A2E] bg-white border border-[#E6EAF3] rounded-xl px-3 py-2 focus:outline-none focus:border-[#15803D] transition-colors"
+              className="w-full text-xs font-medium text-[#141A2E] bg-white border border-[#E6EAF3] rounded-xl px-3 py-2 focus:outline-none focus:border-[#2158E0]"
             >
-              <option value="year-2025-2026">2025–2026</option>
-              <option value="year-2024-2025">2024–2025</option>
+              {(data?.availableAcademicYears || []).length === 0 ? (
+                <option value={academicYearId || ""}>{currentAcademicYear?.label || "Loading..."}</option>
+              ) : (
+                data!.availableAcademicYears.map((y) => (
+                  <option key={y.id} value={y.id}>
+                    {y.name} {y.is_current ? "(Active)" : ""}
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
-          {/* Date Range */}
           <div>
-            <label htmlFor="feereportspage-date-range" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+            <label htmlFor="feereportspage-date-range" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
               Date Range
             </label>
             <div className="relative">
               <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <select id="feereportspage-date-range" aria-label="Date Range"
+              <select
+                id="feereportspage-date-range"
+                aria-label="Date Range"
                 value={dateRangePreset}
                 onChange={(e) => setDateRangePreset(e.target.value)}
-                className="w-full text-xs font-medium text-[#141A2E] bg-white border border-[#E6EAF3] rounded-xl pl-8 pr-3 py-2 focus:outline-none focus:border-[#15803D] transition-colors"
+                className="w-full text-xs font-medium text-[#141A2E] bg-white border border-[#E6EAF3] rounded-xl pl-8 pr-3 py-2 focus:outline-none focus:border-[#2158E0]"
               >
-                <option value="apr_mar">Apr 2025 – Mar 2026</option>
+                <option value="apr_mar">Full Academic Session</option>
                 <option value="this_month">This Month</option>
                 <option value="this_quarter">This Quarter</option>
                 <option value="this_week">This Week</option>
@@ -427,724 +518,727 @@ export default function FeeReportsPage() {
             </div>
           </div>
 
-          {/* Class */}
           <div>
-            <label htmlFor="feereportspage-class" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+            <label htmlFor="feereportspage-class" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
               Class
             </label>
-            <select id="feereportspage-class" aria-label="Class"
+            <select
+              id="feereportspage-class"
+              aria-label="Class"
               value={selectedClassId}
-              onChange={(e) => setSelectedClassId(e.target.value)}
-              className="w-full text-xs font-medium text-[#141A2E] bg-white border border-[#E6EAF3] rounded-xl px-3 py-2 focus:outline-none focus:border-[#15803D] transition-colors"
+              onChange={(e) => {
+                setSelectedClassId(e.target.value);
+                setSelectedSectionId("all");
+              }}
+              className="w-full text-xs font-medium text-[#141A2E] bg-white border border-[#E6EAF3] rounded-xl px-3 py-2 focus:outline-none focus:border-[#2158E0]"
             >
               <option value="all">All Classes</option>
-              <option value="cls-nursery">Nursery</option>
-              <option value="cls-lkg">LKG</option>
-              <option value="cls-ukg">UKG</option>
-              <option value="cls-1">Class 1</option>
-              <option value="cls-2">Class 2</option>
-              <option value="cls-3">Class 3</option>
-              <option value="cls-8">Class 8</option>
-              <option value="cls-9">Class 9</option>
-              <option value="cls-10">Class 10</option>
+              {(data?.availableClasses || []).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
             </select>
           </div>
 
-          {/* Section */}
           <div>
-            <label htmlFor="feereportspage-section" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+            <label htmlFor="feereportspage-section" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
               Section
             </label>
-            <select id="feereportspage-section" aria-label="Section"
+            <select
+              id="feereportspage-section"
+              aria-label="Section"
               value={selectedSectionId}
               onChange={(e) => setSelectedSectionId(e.target.value)}
-              className="w-full text-xs font-medium text-[#141A2E] bg-white border border-[#E6EAF3] rounded-xl px-3 py-2 focus:outline-none focus:border-[#15803D] transition-colors"
+              className="w-full text-xs font-medium text-[#141A2E] bg-white border border-[#E6EAF3] rounded-xl px-3 py-2 focus:outline-none focus:border-[#2158E0]"
             >
               <option value="all">All Sections</option>
-              <option value="sec-a">Section A</option>
-              <option value="sec-b">Section B</option>
-              <option value="sec-c">Section C</option>
+              {filteredSections.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
             </select>
           </div>
 
-          {/* Fee Category */}
           <div>
-            <label htmlFor="feereportspage-fee-category" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
-              Fee Category
+            <label htmlFor="feereportspage-fee-category" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+              Fee Head
             </label>
-            <select id="feereportspage-fee-category" aria-label="Fee Category"
+            <select
+              id="feereportspage-fee-category"
+              aria-label="Fee Category"
               value={selectedCategoryId}
               onChange={(e) => setSelectedCategoryId(e.target.value)}
-              className="w-full text-xs font-medium text-[#141A2E] bg-white border border-[#E6EAF3] rounded-xl px-3 py-2 focus:outline-none focus:border-[#15803D] transition-colors"
+              className="w-full text-xs font-medium text-[#141A2E] bg-white border border-[#E6EAF3] rounded-xl px-3 py-2 focus:outline-none focus:border-[#2158E0]"
             >
-              <option value="all">All Categories</option>
-              <option value="Tuition Fee">Tuition Fee</option>
-              <option value="Admission Fee">Admission Fee</option>
-              <option value="Transport Fee">Transport Fee</option>
-              <option value="Examination Fee">Examination Fee</option>
-              <option value="Library Fee">Library Fee</option>
+              <option value="all">All Fee Heads</option>
+              {(data?.availableFeeCategories || []).map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name}
+                </option>
+              ))}
             </select>
           </div>
 
-          {/* More Filters Button */}
-          <div>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setShowMoreFilters(true)}
-              className={`w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                 activeAdvancedFilterCount > 0
-                  ? "border-[#15803D] bg-emerald-50 text-[#15803D]"
-                  : "border-[#E6EAF3] bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300"
+                  ? "border-[#2158E0] bg-blue-50 text-[#2158E0]"
+                  : "border-[#E6EAF3] bg-white text-slate-700 hover:bg-slate-50"
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               <span>More Filters</span>
               {activeAdvancedFilterCount > 0 && (
-                <span className="w-4 h-4 rounded-full bg-[#15803D] text-white text-[10px] flex items-center justify-center font-bold">
+                <span className="w-4 h-4 rounded-full bg-[#2158E0] text-white text-[10px] flex items-center justify-center font-bold">
                   {activeAdvancedFilterCount}
                 </span>
               )}
             </button>
-          </div>
-        </div>
-
-        {/* Active Filters Pill Bar */}
-        {(selectedClassId !== "all" ||
-          selectedSectionId !== "all" ||
-          selectedCategoryId !== "all" ||
-          activeAdvancedFilterCount > 0) && (
-          <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100 flex-wrap text-xs">
-            <span className="text-[11px] font-semibold text-slate-400">Active Filters:</span>
-            {selectedClassId !== "all" && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-medium">
-                Class: {selectedClassId.replace("cls-", "Grade ")}
-                <X className="w-3 h-3 cursor-pointer hover:text-red-500" onClick={() => setSelectedClassId("all")} />
-              </span>
-            )}
-            {selectedCategoryId !== "all" && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-medium">
-                Category: {selectedCategoryId}
-                <X className="w-3 h-3 cursor-pointer hover:text-red-500" onClick={() => setSelectedCategoryId("all")} />
-              </span>
-            )}
-            {paymentMethodFilter !== "all" && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-medium capitalize">
-                Method: {paymentMethodFilter}
-                <X className="w-3 h-3 cursor-pointer hover:text-red-500" onClick={() => setPaymentMethodFilter("all")} />
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="text-xs font-semibold text-red-600 hover:text-red-700 underline cursor-pointer ml-auto"
-            >
-              Clear All Filters
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* ─── 3. Financial Summary KPI Cards (5 Cards) ──────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {/* Card 1: Total Billed */}
-        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 border border-blue-100/60">
-              <Briefcase className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Total Billed</p>
-              <p className="text-xl sm:text-2xl font-bold text-[#141A2E] tracking-tight tabular-nums mt-0.5">
-                {data ? fmtRupees(data.summary.total_billed_paise) : "₹0"}
-              </p>
-            </div>
-          </div>
-          <p className="text-[11px] text-slate-400 mb-2.5">
-            {data ? `${data.summary.invoices_generated_count} invoices generated` : "0 invoices generated"}
-          </p>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50/80 px-2.5 py-1 rounded-lg w-fit border border-emerald-100/60">
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>↑ 12%</span>
-            <span className="text-[10px] text-emerald-600 font-normal">vs last period</span>
-          </div>
-        </div>
-
-        {/* Card 2: Total Collected */}
-        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-100/60">
-              <IndianRupee className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Total Collected</p>
-              <p className="text-xl sm:text-2xl font-bold text-[#141A2E] tracking-tight tabular-nums mt-0.5">
-                {data ? fmtRupees(data.summary.total_collected_paise) : "₹0"}
-              </p>
-            </div>
-          </div>
-          <p className="text-[11px] text-slate-400 mb-2.5">
-            {data ? `${data.summary.payments_received_count} payments received` : "0 payments received"}
-          </p>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50/80 px-2.5 py-1 rounded-lg w-fit border border-emerald-100/60">
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>↑ 18%</span>
-            <span className="text-[10px] text-emerald-600 font-normal">vs last period</span>
-          </div>
-        </div>
-
-        {/* Card 3: Outstanding Dues */}
-        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-500 flex items-center justify-center shrink-0 border border-rose-100/60">
-              <AlertCircle className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Outstanding Dues</p>
-              <p className="text-xl sm:text-2xl font-bold text-[#141A2E] tracking-tight tabular-nums mt-0.5">
-                {data ? fmtRupees(data.summary.outstanding_dues_paise) : "₹0"}
-              </p>
-            </div>
-          </div>
-          <p className="text-[11px] text-slate-400 mb-2.5">
-            {data ? `${data.summary.invoices_pending_count} invoices pending` : "0 invoices pending"}
-          </p>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-700 bg-rose-50/80 px-2.5 py-1 rounded-lg w-fit border border-rose-100/60">
-            <TrendingDown className="w-3.5 h-3.5" />
-            <span>↓ 8%</span>
-            <span className="text-[10px] text-rose-600 font-normal">vs last period</span>
-          </div>
-        </div>
-
-        {/* Card 4: Total Discounts */}
-        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-100/60">
-              <Tag className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Total Discounts</p>
-              <p className="text-xl sm:text-2xl font-bold text-[#141A2E] tracking-tight tabular-nums mt-0.5">
-                {data ? fmtRupees(data.summary.total_discounts_paise) : "₹0"}
-              </p>
-            </div>
-          </div>
-          <p className="text-[11px] text-slate-400 mb-2.5">
-            {data ? `${data.summary.concessions_applied_count} concessions applied` : "0 concessions applied"}
-          </p>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50/80 px-2.5 py-1 rounded-lg w-fit border border-emerald-100/60">
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>↑ 5%</span>
-            <span className="text-[10px] text-emerald-600 font-normal">vs last period</span>
-          </div>
-        </div>
-
-        {/* Card 5: Collection Rate */}
-        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 border border-purple-100/60">
-              <RotateCcw className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Collection Rate</p>
-              <p className="text-xl sm:text-2xl font-bold text-[#141A2E] tracking-tight tabular-nums mt-0.5">
-                {data ? `${data.summary.collection_rate_pct}%` : "0.0%"}
-              </p>
-            </div>
-          </div>
-          <p className="text-[11px] text-slate-400 mb-2.5">of total billed amount</p>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50/80 px-2.5 py-1 rounded-lg w-fit border border-emerald-100/60">
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>↑ 4.2%</span>
-            <span className="text-[10px] text-emerald-600 font-normal">vs last period</span>
-          </div>
-        </div>
-      </div>
-
-      {/* ─── 4. Middle Row: Collection Trend & Payment Methods ─────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left (2 cols): Collection Trend Chart */}
-        <div className="lg:col-span-2 bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-            <div>
-              <h2 className="text-base font-bold text-[#141A2E]">Collection Trend</h2>
-              <p className="text-[11px] text-[#5B6478]">Monthly performance vs billed and outstanding</p>
-            </div>
-
-            <div className="flex items-center gap-3 flex-wrap">
-              {/* Legend matching reference image */}
-              <div className="flex items-center gap-3 text-[11px] text-slate-600 font-medium">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-[#BFDBFE]" /> Billed
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-[#15803D]" /> Collected
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-[#FCA5A5]" /> Outstanding
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#0F5132] ring-2 ring-[#0F5132]/30" /> Rate
-                </span>
-              </div>
-
-              {/* View toggle */}
-              <select aria-label="View toggle"
-                value={trendGranularity}
-                onChange={(e) => setTrendGranularity(e.target.value as any)}
-                className="text-xs font-semibold border border-[#E6EAF3] rounded-xl px-2.5 py-1 text-slate-700 bg-white focus:outline-none cursor-pointer"
+            {hasAnyFilter && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                title="Reset all filters"
+                className="p-2 rounded-xl border border-[#E6EAF3] text-slate-500 hover:text-[#141A2E] hover:bg-slate-50 cursor-pointer"
               >
-                <option value="monthly">Monthly</option>
-                <option value="weekly">Weekly</option>
-                <option value="daily">Daily</option>
-              </select>
-            </div>
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
+        </div>
+      </div>
 
-          {/* SVG Grouped Bar Chart with Line Overlay */}
-          <div className="w-full relative">
-            {loading ? (
-              <div className="h-56 flex items-center justify-center text-xs text-slate-400">
-                Loading collection trends...
-              </div>
-            ) : data && data.trends.length > 0 ? (
-              <div className="relative">
-                {/* SVG Visual */}
-                <svg
-                  viewBox="0 0 680 230"
-                  className="w-full h-auto overflow-visible select-none"
-                  style={{ maxHeight: "230px" }}
-                >
-                  {/* Dynamic Grid Lines and Y-Axis Ticks */}
-                  {(() => {
-                    const rawMax = Math.max(...data.trends.map(t => Math.max(t.billed_paise, t.collected_paise, t.outstanding_paise)), 100000);
-                    const magnitude = Math.pow(10, Math.floor(Math.log10(rawMax / 100))) || 1000;
-                    const yMax = Math.max(1000, Math.ceil((rawMax / 100) / magnitude) * magnitude);
-                    const ticks = [
-                      { val: fmtLakhs(yMax), pct: "100%", y: 20 },
-                      { val: fmtLakhs(yMax * 0.75), pct: "75%", y: 65 },
-                      { val: fmtLakhs(yMax * 0.5), pct: "50%", y: 110 },
-                      { val: fmtLakhs(yMax * 0.25), pct: "25%", y: 155 },
-                      { val: "₹0", pct: "0%", y: 200 },
-                    ];
-                    return ticks.map((tick, i) => (
-                      <g key={i}>
-                        <text x="36" y={tick.y + 4} textAnchor="end" fontSize="9" fill="#94A3B8" fontWeight="500">
-                          {tick.val}
-                        </text>
-                        <line x1="42" y1={tick.y} x2="640" y2={tick.y} stroke="#F1F5F9" strokeWidth="1" />
-                        <text x="646" y={tick.y + 4} textAnchor="start" fontSize="9" fill="#94A3B8" fontWeight="500">
-                          {tick.pct}
-                        </text>
-                      </g>
-                    ));
-                  })()}
+      {/* 4 Authoritative Summary KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <FeeSummaryCard
+          label="Net Billed Demand"
+          value={summary ? fmtRupees(summary.total_net_billed_paise) : "₹0"}
+          subtitle={
+            summary
+              ? `Gross ${fmtRupees(summary.total_billed_paise)} less ${fmtRupees(summary.total_discounts_paise)} waivers`
+              : "Loading session demand..."
+          }
+          badge={summary ? `${summary.concessions_applied_count} waivers` : undefined}
+          icon={<Briefcase className="w-4 h-4" />}
+          tone="blue"
+          loading={loading}
+        />
 
-                  {/* Bars & Coordinates */}
-                  {(() => {
-                    const chartBaseY = 200;
-                    const rawMax = Math.max(...data.trends.map(t => Math.max(t.billed_paise, t.collected_paise, t.outstanding_paise)), 100000);
-                    const magnitude = Math.pow(10, Math.floor(Math.log10(rawMax / 100))) || 1000;
-                    const yMax = Math.max(1000, Math.ceil((rawMax / 100) / magnitude) * magnitude);
-                    const maxAmount = yMax * 100;
-                    const usableHeight = 180;
-                    const startX = 52;
-                    const groupWidth = 46;
-                    const barW = 8;
-                    const space = 2;
+        <FeeSummaryCard
+          label="Actual Collections"
+          value={summary ? fmtRupees(summary.total_collected_paise) : "₹0"}
+          subtitle={
+            summary
+              ? `Applied ${fmtRupees(allocatedPaidPaise)}${advCreditPaise > 0 ? ` + ${fmtRupees(advCreditPaise)} credit` : ""}`
+              : "Loading collections..."
+          }
+          badge={summary ? `${summary.payments_received_count} receipts` : undefined}
+          icon={<IndianRupee className="w-4 h-4" />}
+          tone="emerald"
+          loading={loading}
+        />
 
-                    // Compute points for line overlay
-                    const points: Array<{ x: number; y: number; rate: number; label: string }> = [];
+        <FeeSummaryCard
+          label="Net Payable Outstanding"
+          value={summary ? fmtRupees(summary.outstanding_dues_paise) : "₹0"}
+          subtitle={
+            summary
+              ? `Gross pending ${fmtRupees(summary.gross_outstanding_paise ?? summary.outstanding_dues_paise)} · ${summary.pending_students_count ?? 0} students`
+              : "Loading outstanding..."
+          }
+          badge={summary && (summary.overdue_paise ?? 0) > 0 ? `${fmtRupees(summary.overdue_paise!)} overdue` : undefined}
+          icon={<AlertCircle className="w-4 h-4" />}
+          tone="rose"
+          loading={loading}
+        />
 
-                    const barElements = data.trends.map((item, idx) => {
-                      const groupX = startX + idx * groupWidth;
+        <FeeSummaryCard
+          label="Fee Settlement Rate"
+          value={summary ? `${settlementPct}%` : "0.0%"}
+          subtitle={
+            summary
+              ? `${fmtRupees(allocatedPaidPaise)} applied against ${fmtRupees(summary.total_net_billed_paise)}`
+              : "Calculating recovery rate..."
+          }
+          badge={summary ? `${summary.invoices_pending_count} pending dues` : undefined}
+          icon={<Percent className="w-4 h-4" />}
+          tone="amber"
+          loading={loading}
+        />
+      </div>
 
-                      const billedH = Math.min(usableHeight, (item.billed_paise / maxAmount) * usableHeight);
-                      const collectedH = Math.min(usableHeight, (item.collected_paise / maxAmount) * usableHeight);
-                      const outstandingH = Math.min(usableHeight, (item.outstanding_paise / maxAmount) * usableHeight);
+      {/* Report Section Tabs */}
+      <div className="flex items-center gap-1.5 border-b border-[#E6EAF3] overflow-x-auto">
+        {(
+          [
+            { id: "overview", label: "Overview & Trends" },
+            { id: "classes", label: `Class-Wise (${data?.classSummaries.length ?? 0})` },
+            { id: "outstanding", label: `Outstanding & Aging (${data?.allOutstandingStudents?.length ?? data?.topOutstandingStudents.length ?? 0})` },
+            { id: "transactions", label: `Transactions (${data?.allFilteredTransactions?.length ?? data?.recentTransactions.length ?? 0})` },
+            { id: "previous_year", label: `Previous Year Balance (${prevYearReport?.items.length ?? 0})` },
+          ] as Array<{ id: ReportTab; label: string }>
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+              activeTab === tab.id
+                ? "border-[#2158E0] text-[#2158E0]"
+                : "border-transparent text-[#5B6478] hover:text-[#141A2E]"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
 
-                      // Rate Y: 0% at 200, 100% at 20
-                      const rateY = chartBaseY - (item.collection_rate_pct / 100) * usableHeight;
-                      const centerX = groupX + barW * 1.5 + space;
-                      points.push({ x: centerX, y: rateY, rate: item.collection_rate_pct, label: item.label });
+      {/* Tab 1: Overview & Trends */}
+      {activeTab === "overview" && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Collection Trend Chart (2 cols) */}
+            <div className="lg:col-span-2 bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="text-sm font-bold text-[#141A2E]">Collection Trend</h2>
+                  <p className="text-[11px] text-[#5B6478]">Billed vs collected vs remaining demand</p>
+                </div>
 
-                      const isHovered = hoveredTrendIdx === idx;
+                <div className="flex items-center gap-3 flex-wrap">
+                  <div className="flex items-center gap-3 text-[11px] text-slate-600 font-medium">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#93C5FD]" /> Billed
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#16A34A]" /> Collected
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#FCA5A5]" /> Pending
+                    </span>
+                  </div>
 
-                      return (
-                        <g
-                          key={item.key}
-                          className="cursor-pointer transition-opacity"
-                          onMouseEnter={() => setHoveredTrendIdx(idx)}
-                          onMouseLeave={() => setHoveredTrendIdx(null)}
-                        >
-                          {/* Hover highlight column */}
-                          {isHovered && (
-                            <rect
-                              x={groupX - 4}
-                              y={15}
-                              width={groupWidth - 4}
-                              height={190}
-                              fill="#F8FAFC"
-                              rx="6"
-                              className="opacity-70"
-                            />
-                          )}
-
-                          {/* 1. Billed Bar (Light Blue) */}
-                          <rect
-                            x={groupX}
-                            y={chartBaseY - billedH}
-                            width={barW}
-                            height={billedH}
-                            fill="#BFDBFE"
-                            rx="2"
-                          />
-
-                          {/* 2. Collected Bar (Green) */}
-                          <rect
-                            x={groupX + barW + space}
-                            y={chartBaseY - collectedH}
-                            width={barW}
-                            height={collectedH}
-                            fill="#15803D"
-                            rx="2"
-                          />
-
-                          {/* 3. Outstanding Bar (Soft Red) */}
-                          <rect
-                            x={groupX + (barW + space) * 2}
-                            y={chartBaseY - outstandingH}
-                            width={barW}
-                            height={outstandingH}
-                            fill="#FCA5A5"
-                            rx="2"
-                          />
-
-                          {/* Month X-Axis Label */}
-                          <text
-                            x={centerX}
-                            y={chartBaseY + 16}
-                            textAnchor="middle"
-                            fontSize="9"
-                            fill={isHovered ? "#15803D" : "#64748B"}
-                            fontWeight={isHovered ? "700" : "500"}
-                          >
-                            {item.label}
-                          </text>
-                        </g>
-                      );
-                    });
-
-                    // Build connecting line path
-                    const pathD = points.reduce((acc, p, i) => {
-                      return i === 0 ? `M ${p.x} ${p.y}` : `${acc} L ${p.x} ${p.y}`;
-                    }, "");
-
-                    return (
-                      <>
-                        {barElements}
-
-                        {/* Trend Polyline */}
-                        <path
-                          d={pathD}
-                          fill="none"
-                          stroke="#0F5132"
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-
-                        {/* Node Dots on Line */}
-                        {points.map((p, i) => (
-                          <g key={i}>
-                            <circle
-                              cx={p.x}
-                              cy={p.y}
-                              r={hoveredTrendIdx === i ? "4.5" : "3"}
-                              fill="#15803D"
-                              stroke="#FFFFFF"
-                              strokeWidth="1.5"
-                            />
-                          </g>
-                        ))}
-                      </>
-                    );
-                  })()}
-                </svg>
-
-                {/* Tooltip on Hover */}
-                {hoveredTrendIdx !== null && data.trends[hoveredTrendIdx] && (
-                  <div
-                    className="absolute top-2 left-1/2 -translate-x-1/2 bg-[#141A2E] text-white text-[11px] p-2.5 rounded-xl shadow-lg border border-slate-700 pointer-events-none z-20 space-y-1 min-w-[150px]"
+                  <select
+                    aria-label="View toggle"
+                    value={trendGranularity}
+                    onChange={(e) => setTrendGranularity(e.target.value as any)}
+                    className="text-xs font-semibold border border-[#E6EAF3] rounded-xl px-2.5 py-1 text-slate-700 bg-white focus:outline-none cursor-pointer"
                   >
-                    <div className="font-bold border-b border-slate-700 pb-1 text-slate-200">
-                      {data.trends[hoveredTrendIdx].label} Performance
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <span className="text-blue-300">Billed:</span>
-                      <span className="font-bold">{fmtRupees(data.trends[hoveredTrendIdx].billed_paise)}</span>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <span className="text-emerald-300">Collected:</span>
-                      <span className="font-bold">{fmtRupees(data.trends[hoveredTrendIdx].collected_paise)}</span>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <span className="text-rose-300">Outstanding:</span>
-                      <span className="font-bold">{fmtRupees(data.trends[hoveredTrendIdx].outstanding_paise)}</span>
-                    </div>
-                    <div className="flex justify-between gap-4 pt-1 border-t border-slate-800 text-emerald-400">
-                      <span>Collection Rate:</span>
-                      <span className="font-bold">{data.trends[hoveredTrendIdx].collection_rate_pct}%</span>
-                    </div>
+                    <option value="monthly">Monthly</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="daily">Daily</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="w-full relative">
+                {loading ? (
+                  <div className="h-52 flex items-center justify-center text-xs text-slate-400">
+                    Loading collection trends...
+                  </div>
+                ) : data && data.trends.length > 0 ? (
+                  <div className="relative overflow-x-auto">
+                    <svg
+                      viewBox="0 0 680 230"
+                      className="w-full h-auto overflow-visible select-none min-w-[460px]"
+                      style={{ maxHeight: "230px" }}
+                    >
+                      {(() => {
+                        const rawMax = Math.max(
+                          ...data.trends.map((t) => Math.max(t.billed_paise, t.collected_paise, t.outstanding_paise)),
+                          100000
+                        );
+                        const magnitude = Math.pow(10, Math.floor(Math.log10(rawMax / 100))) || 1000;
+                        const yMax = Math.max(1000, Math.ceil(rawMax / 100 / magnitude) * magnitude);
+                        const ticks = [
+                          { val: fmtLakhs(yMax), pct: "100%", y: 20 },
+                          { val: fmtLakhs(yMax * 0.75), pct: "75%", y: 65 },
+                          { val: fmtLakhs(yMax * 0.5), pct: "50%", y: 110 },
+                          { val: fmtLakhs(yMax * 0.25), pct: "25%", y: 155 },
+                          { val: "₹0", pct: "0%", y: 200 },
+                        ];
+                        return ticks.map((tick, i) => (
+                          <g key={i}>
+                            <text x="36" y={tick.y + 4} textAnchor="end" fontSize="9" fill="#94A3B8" fontWeight="500">
+                              {tick.val}
+                            </text>
+                            <line x1="42" y1={tick.y} x2="640" y2={tick.y} stroke="#F1F5F9" strokeWidth="1" />
+                            <text x="646" y={tick.y + 4} textAnchor="start" fontSize="9" fill="#94A3B8" fontWeight="500">
+                              {tick.pct}
+                            </text>
+                          </g>
+                        ));
+                      })()}
+
+                      {(() => {
+                        const chartBaseY = 200;
+                        const rawMax = Math.max(
+                          ...data.trends.map((t) => Math.max(t.billed_paise, t.collected_paise, t.outstanding_paise)),
+                          100000
+                        );
+                        const magnitude = Math.pow(10, Math.floor(Math.log10(rawMax / 100))) || 1000;
+                        const yMax = Math.max(1000, Math.ceil(rawMax / 100 / magnitude) * magnitude);
+                        const maxAmount = yMax * 100;
+                        const usableHeight = 180;
+                        const startX = 52;
+                        const groupWidth = Math.min(48, Math.max(36, Math.floor(580 / Math.max(1, data.trends.length))));
+                        const barW = 8;
+                        const space = 2;
+
+                        const points: Array<{ x: number; y: number }> = [];
+
+                        const barElements = data.trends.map((item, idx) => {
+                          const groupX = startX + idx * groupWidth;
+                          const billedH = Math.min(usableHeight, (item.billed_paise / maxAmount) * usableHeight);
+                          const collectedH = Math.min(usableHeight, (item.collected_paise / maxAmount) * usableHeight);
+                          const outstandingH = Math.min(usableHeight, (item.outstanding_paise / maxAmount) * usableHeight);
+                          const rateY = chartBaseY - (Math.min(100, item.collection_rate_pct) / 100) * usableHeight;
+                          const centerX = groupX + barW * 1.5 + space;
+                          points.push({ x: centerX, y: rateY });
+                          const isHovered = hoveredTrendIdx === idx;
+
+                          return (
+                            <g
+                              key={item.key}
+                              className="cursor-pointer"
+                              onMouseEnter={() => setHoveredTrendIdx(idx)}
+                              onMouseLeave={() => setHoveredTrendIdx(null)}
+                            >
+                              {isHovered && (
+                                <rect x={groupX - 4} y={15} width={groupWidth - 4} height={190} fill="#F8FAFC" rx="6" />
+                              )}
+                              <rect x={groupX} y={chartBaseY - billedH} width={barW} height={billedH} fill="#93C5FD" rx="2" />
+                              <rect x={groupX + barW + space} y={chartBaseY - collectedH} width={barW} height={collectedH} fill="#16A34A" rx="2" />
+                              <rect x={groupX + (barW + space) * 2} y={chartBaseY - outstandingH} width={barW} height={outstandingH} fill="#FCA5A5" rx="2" />
+                              <text
+                                x={centerX}
+                                y={chartBaseY + 16}
+                                textAnchor="middle"
+                                fontSize="9"
+                                fill={isHovered ? "#2158E0" : "#64748B"}
+                                fontWeight={isHovered ? "700" : "500"}
+                              >
+                                {item.label}
+                              </text>
+                            </g>
+                          );
+                        });
+
+                        const pathD = points.reduce((acc, p, i) => (i === 0 ? `M ${p.x} ${p.y}` : `${acc} L ${p.x} ${p.y}`), "");
+
+                        return (
+                          <>
+                            {barElements}
+                            <path d={pathD} fill="none" stroke="#2158E0" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                            {points.map((p, i) => (
+                              <circle
+                                key={i}
+                                cx={p.x}
+                                cy={p.y}
+                                r={hoveredTrendIdx === i ? "4" : "2.5"}
+                                fill="#2158E0"
+                                stroke="#FFFFFF"
+                                strokeWidth="1.5"
+                              />
+                            ))}
+                          </>
+                        );
+                      })()}
+                    </svg>
+
+                    {hoveredTrendIdx !== null && data.trends[hoveredTrendIdx] && (
+                      <div className="absolute top-2 left-1/2 -translate-x-1/2 bg-[#141A2E] text-white text-[11px] p-2.5 rounded-xl shadow-lg border border-slate-700 pointer-events-none z-20 space-y-1 min-w-[160px]">
+                        <div className="font-bold border-b border-slate-700 pb-1 text-slate-200">
+                          {data.trends[hoveredTrendIdx].label}
+                        </div>
+                        <div className="flex justify-between gap-4">
+                          <span className="text-blue-300">Billed:</span>
+                          <span className="font-bold">{fmtRupees(data.trends[hoveredTrendIdx].billed_paise)}</span>
+                        </div>
+                        <div className="flex justify-between gap-4">
+                          <span className="text-emerald-300">Collected:</span>
+                          <span className="font-bold">{fmtRupees(data.trends[hoveredTrendIdx].collected_paise)}</span>
+                        </div>
+                        <div className="flex justify-between gap-4">
+                          <span className="text-rose-300">Pending:</span>
+                          <span className="font-bold">{fmtRupees(data.trends[hoveredTrendIdx].outstanding_paise)}</span>
+                        </div>
+                        <div className="flex justify-between gap-4 pt-1 border-t border-slate-800 text-blue-300">
+                          <span>Rate:</span>
+                          <span className="font-bold">{data.trends[hoveredTrendIdx].collection_rate_pct}%</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="h-52 flex items-center justify-center text-xs text-slate-400">
+                    No trend data available for selected filters.
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="h-56 flex items-center justify-center text-xs text-slate-400">
-                No trend data available for selected filters.
+            </div>
+
+            {/* Payment Method Breakdown Donut */}
+            <div className="bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-[#141A2E]">Payment Methods</h2>
+                <p className="text-[11px] text-[#5B6478] mb-4">Confirmed active receipts breakdown</p>
               </div>
-            )}
-          </div>
-        </div>
 
-        {/* Right (1 col): Fee Collection by Payment Method */}
-        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
-          <div>
-            <h2 className="text-base font-bold text-[#141A2E] mb-1">Fee Collection by Payment Method</h2>
-            <p className="text-[11px] text-[#5B6478] mb-4">Confirmed collection breakdown</p>
-          </div>
-
-          <div className="flex flex-col items-center justify-center my-auto">
-            {/* SVG Donut Chart */}
-            <div className="relative shrink-0 mb-4">
-              <svg viewBox="0 0 160 160" className="w-40 h-40">
-                {/* Background Ring */}
-                <circle cx="80" cy="80" r="60" fill="none" stroke="#F1F5F9" strokeWidth="18" />
-
-                {/* Slices: UPI 46%, Cash 26%, Bank Transfer 18%, Online 10%, Cheque 0% */}
-                {(() => {
-                  const r = 60;
-                  const C = 2 * Math.PI * r; // ~376.99
-                  let currentOffset = C * 0.25; // start from top
-
-                  return data?.paymentMethods.map((pm) => {
-                    if (pm.percentage <= 0) return null;
-                    const strokeLen = (pm.percentage / 100) * C;
-                    const offset = currentOffset;
-                    currentOffset -= strokeLen;
-
-                    return (
-                      <circle
-                        key={pm.method}
-                        cx="80"
-                        cy="80"
-                        r={r}
-                        fill="none"
-                        stroke={pm.color}
-                        strokeWidth="18"
-                        strokeDasharray={`${strokeLen} ${C}`}
-                        strokeDashoffset={offset}
-                        className="transition-colors duration-300 hover:opacity-85"
-                      />
-                    );
-                  });
-                })()}
-
-                {/* Center text */}
-                <text
-                  x="80"
-                  y="74"
-                  textAnchor="middle"
-                  fontSize="16"
-                  fontWeight="bold"
-                  fill="#141A2E"
-                  className="font-display tabular-nums"
-                >
-                  {data ? fmtRupees(data.totalCollectedForMethodsPaise) : "₹31,80,000"}
-                </text>
-                <text
-                  x="80"
-                  y="92"
-                  textAnchor="middle"
-                  fontSize="9.5"
-                  fontWeight="600"
-                  fill="#5B6478"
-                >
-                  Total Collected
-                </text>
-              </svg>
-            </div>
-
-            {/* List breakdown on right/underneath */}
-            <div className="w-full space-y-2.5 text-xs">
-              {data?.paymentMethods.map((pm) => (
-                <div key={pm.method} className="flex items-center justify-between text-slate-700">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: pm.color }} />
-                    <span className="font-medium text-slate-700">{pm.label}</span>
-                  </div>
-                  <div className="flex items-center gap-3 tabular-nums font-semibold">
-                    <span>{fmtRupees(pm.amount_paise)}</span>
-                    <span className="text-slate-400 font-normal w-8 text-right">{pm.percentage}%</span>
-                  </div>
+              <div className="flex flex-col items-center justify-center my-auto">
+                <div className="relative shrink-0 mb-4">
+                  <svg viewBox="0 0 160 160" className="w-36 h-36">
+                    <circle cx="80" cy="80" r="60" fill="none" stroke="#F1F5F9" strokeWidth="18" />
+                    {(() => {
+                      const r = 60;
+                      const C = 2 * Math.PI * r;
+                      let currentOffset = C * 0.25;
+                      return data?.paymentMethods.map((pm) => {
+                        if (pm.percentage <= 0) return null;
+                        const strokeLen = (pm.percentage / 100) * C;
+                        const offset = currentOffset;
+                        currentOffset -= strokeLen;
+                        return (
+                          <circle
+                            key={pm.method}
+                            cx="80"
+                            cy="80"
+                            r={r}
+                            fill="none"
+                            stroke={pm.color}
+                            strokeWidth="18"
+                            strokeDasharray={`${strokeLen} ${C}`}
+                            strokeDashoffset={offset}
+                          />
+                        );
+                      });
+                    })()}
+                    <text x="80" y="75" textAnchor="middle" fontSize="15" fontWeight="bold" fill="#141A2E" className="font-display tabular-nums">
+                      {data ? fmtRupees(data.totalCollectedForMethodsPaise) : "₹0"}
+                    </text>
+                    <text x="80" y="92" textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#5B6478">
+                      Collected
+                    </text>
+                  </svg>
                 </div>
-              ))}
+
+                <div className="w-full space-y-2 text-xs">
+                  {data?.paymentMethods.map((pm) => (
+                    <div key={pm.method} className="flex items-center justify-between text-slate-700">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: pm.color }} />
+                        <span className="font-medium text-slate-700">{pm.label}</span>
+                      </div>
+                      <div className="flex items-center gap-3 tabular-nums font-semibold">
+                        <span>{fmtRupees(pm.amount_paise)}</span>
+                        <span className="text-slate-400 font-normal w-8 text-right">{pm.percentage}%</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Snapshot: Aging Preview + Top Classes */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-[#141A2E]">Class-Wise Recovery Snapshot</h2>
+                  <p className="text-[11px] text-[#5B6478]">Net demand vs paid against fees by class</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("classes")}
+                  className="text-xs font-semibold text-[#2158E0] hover:underline cursor-pointer flex items-center gap-1"
+                >
+                  <span>Full Table</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-slate-500 font-semibold text-left">
+                      <th className="py-2 px-2">Class</th>
+                      <th className="py-2 px-2">Net Billed</th>
+                      <th className="py-2 px-2">Paid</th>
+                      <th className="py-2 px-2">Outstanding</th>
+                      <th className="py-2 px-2 text-right">Settled %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {(data?.classSummaries || []).slice(0, 6).map((c) => (
+                      <tr key={c.class_id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-2 font-semibold text-slate-800">{c.class_name}</td>
+                        <td className="py-2.5 px-2 tabular-nums">{fmtRupees(c.total_billed_paise)}</td>
+                        <td className="py-2.5 px-2 tabular-nums text-emerald-700 font-medium">{fmtRupees(c.collected_paise)}</td>
+                        <td className="py-2.5 px-2 tabular-nums font-semibold text-slate-800">{fmtRupees(c.outstanding_paise)}</td>
+                        <td className="py-2.5 px-2 text-right tabular-nums">{c.collection_pct.toFixed(1)}%</td>
+                      </tr>
+                    ))}
+                    {(data?.classSummaries || []).length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-400">
+                          No class billing records match current filters.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Aging Histogram */}
+            <div className="bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-[#141A2E]">Outstanding Dues by Aging</h2>
+                  <p className="text-[11px] text-[#5B6478]">Gross pending dues as of {getTodayIST()}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("outstanding")}
+                  className="text-xs font-semibold text-[#2158E0] hover:underline cursor-pointer flex items-center gap-1"
+                >
+                  <span>View Students</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="pt-4 pb-2">
+                <div className="grid grid-cols-5 gap-3 items-end h-40 border-b border-slate-100 pb-2">
+                  {data?.agingAnalysis.map((a) => {
+                    const heightPct = a.amount_paise === 0 ? 6 : Math.max(14, Math.min(100, (a.amount_paise / maxAgingPaise) * 100));
+                    return (
+                      <div key={a.bucket} className="flex flex-col items-center h-full justify-end">
+                        <span className="text-[11px] font-bold text-slate-800 mb-1 tabular-nums text-center">
+                          {fmtRupees(a.amount_paise)}
+                        </span>
+                        <div
+                          className="w-full rounded-t-lg shadow-2xs"
+                          style={{ height: `${heightPct}%`, backgroundColor: a.color }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-5 gap-3 pt-2 text-center">
+                  {data?.agingAnalysis.map((a) => (
+                    <div key={a.bucket}>
+                      <p className="text-[11px] font-semibold text-slate-700 truncate">{a.label}</p>
+                      <p className="text-[10px] text-slate-400 mt-0.5">{a.invoice_count} dues</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* ─── 5. Row 3: Class-wise Summary & Aging Analysis ─────────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Class-wise Collection Summary (7 cols) */}
-        <div className="lg:col-span-7 bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
-          <div>
+      {/* Tab 2: Class-Wise Analysis */}
+      {activeTab === "classes" && (
+        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs">
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-sm font-bold text-[#141A2E]">Class-Wise Collection Summary</h2>
+              <p className="text-[11px] text-[#5B6478]">Net demand after waivers, fees paid, and gross outstanding per class</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportClassWise}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-100 text-slate-500 font-semibold text-left">
+                  <th className="py-2.5 px-2">Class</th>
+                  <th className="py-2.5 px-2">Net Billed</th>
+                  <th className="py-2.5 px-2">Paid Against Fees</th>
+                  <th className="py-2.5 px-2">Gross Outstanding</th>
+                  <th className="py-2.5 px-2 text-right">Settlement %</th>
+                  <th className="py-2.5 px-2 text-right">Students with Dues</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-[#141A2E]">
+                {(data?.classSummaries || []).map((c) => (
+                  <tr key={c.class_id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3 px-2 font-semibold text-slate-800">{c.class_name}</td>
+                    <td className="py-3 px-2 tabular-nums">{fmtRupees(c.total_billed_paise)}</td>
+                    <td className="py-3 px-2 tabular-nums font-medium text-emerald-700">{fmtRupees(c.collected_paise)}</td>
+                    <td className="py-3 px-2 tabular-nums font-semibold text-slate-800">{fmtRupees(c.outstanding_paise)}</td>
+                    <td className="py-3 px-2 text-right tabular-nums font-medium">{c.collection_pct.toFixed(1)}%</td>
+                    <td className="py-3 px-2 text-right tabular-nums text-slate-500">
+                      {c.students_with_dues_count} / {c.total_students_count}
+                    </td>
+                  </tr>
+                ))}
+                {(data?.classSummaries || []).length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-400">
+                      No class collection data found for the selected filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+              {(data?.classSummaries || []).length > 0 && (
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-[#141A2E]">
+                    <td className="py-3 px-2">Total</td>
+                    <td className="py-3 px-2 tabular-nums">{fmtRupees(classTotals.billed)}</td>
+                    <td className="py-3 px-2 tabular-nums text-emerald-700">{fmtRupees(classTotals.collected)}</td>
+                    <td className="py-3 px-2 tabular-nums">{fmtRupees(classTotals.outstanding)}</td>
+                    <td className="py-3 px-2 text-right tabular-nums">
+                      {classTotals.billed > 0 ? ((classTotals.collected / classTotals.billed) * 100).toFixed(1) : "0.0"}%
+                    </td>
+                    <td className="py-3 px-2 text-right tabular-nums text-slate-600">
+                      {classTotals.withDues} / {classTotals.students}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: Outstanding & Aging */}
+      {activeTab === "outstanding" && (
+        <div className="space-y-5">
+          <div className="bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs">
             <div className="flex items-center justify-between gap-3 mb-3">
               <div>
-                <h2 className="text-base font-bold text-[#141A2E]">Class-wise Collection Summary</h2>
-                <p className="text-[11px] text-[#5B6478]">Billing and recovery performance by grade</p>
+                <h2 className="text-sm font-bold text-[#141A2E]">Students with Outstanding Balances</h2>
+                <p className="text-[11px] text-[#5B6478]">Net payable balances after subtracting eligible advance credits</p>
               </div>
-              <button
-                type="button"
-                onClick={handleExportClassWise}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export</span>
-              </button>
+              <Link to="/admin/fees/defaulters" className="text-xs font-semibold text-[#2158E0] hover:underline flex items-center gap-1">
+                <span>Dues & Reminders</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-slate-100 text-slate-500 font-semibold text-left">
+                    <th className="py-2.5 px-2">Student</th>
                     <th className="py-2.5 px-2">Class</th>
-                    <th className="py-2.5 px-2">Total Billed</th>
-                    <th className="py-2.5 px-2">Collected</th>
-                    <th className="py-2.5 px-2">Outstanding</th>
-                    <th className="py-2.5 px-2 text-right">Collection %</th>
-                    <th className="py-2.5 px-2 text-right">Students with Dues</th>
+                    <th className="py-2.5 px-2">Net Billed</th>
+                    <th className="py-2.5 px-2">Paid</th>
+                    <th className="py-2.5 px-2">Net Payable</th>
+                    <th className="py-2.5 px-2">Due Date</th>
+                    <th className="py-2.5 px-2">Status</th>
+                    <th className="py-2.5 px-2 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-[#141A2E]">
-                  {data?.classSummaries.map((c) => (
-                    <tr key={c.class_id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-2 font-semibold text-slate-800">{c.class_name}</td>
-                      <td className="py-3 px-2 tabular-nums">{fmtRupees(c.total_billed_paise)}</td>
-                      <td className="py-3 px-2 tabular-nums font-medium text-emerald-700">
-                        {fmtRupees(c.collected_paise)}
+                  {(data?.allOutstandingStudents || data?.topOutstandingStudents || []).map((s) => (
+                    <tr key={s.student_id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-7 h-7 rounded-full bg-blue-100 text-[#2158E0] font-bold text-[10px] flex items-center justify-center shrink-0">
+                            {s.initials}
+                          </div>
+                          <div className="min-w-0">
+                            <Link to={`/admin/fees/students/${s.student_id}`} className="font-semibold text-slate-800 hover:text-[#2158E0] truncate block">
+                              {s.student_name}
+                            </Link>
+                            <p className="text-[10px] text-slate-400 font-mono truncate">{s.admission_no}</p>
+                          </div>
+                        </div>
                       </td>
-                      <td className="py-3 px-2 tabular-nums font-semibold text-slate-700">
-                        {fmtRupees(c.outstanding_paise)}
+                      <td className="py-3 px-2 text-slate-700 font-medium">{s.class_name}</td>
+                      <td className="py-3 px-2 tabular-nums">{fmtRupees(s.total_billed_paise)}</td>
+                      <td className="py-3 px-2 tabular-nums text-slate-500">{fmtRupees(s.paid_amount_paise)}</td>
+                      <td className="py-3 px-2 tabular-nums font-bold text-slate-900">{fmtRupees(s.balance_due_paise)}</td>
+                      <td className="py-3 px-2 text-slate-600 whitespace-nowrap">{s.due_date}</td>
+                      <td className="py-3 px-2 whitespace-nowrap">
+                        <FeeStatusBadge variant={s.status === "Overdue" ? "overdue" : "partial"} label={s.status} />
                       </td>
-                      <td className="py-3 px-2 text-right tabular-nums font-medium">
-                        {c.collection_pct.toFixed(1)}%
-                      </td>
-                      <td className="py-3 px-2 text-right tabular-nums text-slate-500">
-                        {c.students_with_dues_count} / {c.total_students_count}
+                      <td className="py-3 px-2 text-right relative">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenStudentMenuId(openStudentMenuId === s.student_id ? null : s.student_id);
+                          }}
+                          className="p-1 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                          title="Student Actions"
+                        >
+                          <MoreHorizontal className="w-4 h-4" />
+                        </button>
+                        {openStudentMenuId === s.student_id && (
+                          <div
+                            className="absolute right-0 top-full mt-1 w-44 bg-white border border-[#E6EAF3] rounded-xl shadow-lg z-30 p-1.5 text-left text-xs"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenStudentMenuId(null);
+                                navigate(`/admin/fees/collect?student=${encodeURIComponent(s.student_id)}`);
+                              }}
+                              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                            >
+                              <CreditCard className="w-3.5 h-3.5 text-[#2158E0]" />
+                              <span>Collect Fee</span>
+                            </button>
+                            <Link
+                              to={`/admin/fees/students/${s.student_id}`}
+                              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-50 font-medium"
+                            >
+                              <User className="w-3.5 h-3.5 text-blue-500" />
+                              <span>Student Ledger</span>
+                            </Link>
+                            <Link
+                              to={`/admin/fees/defaulters?search=${encodeURIComponent(s.student_name)}`}
+                              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-50 font-medium"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5 text-amber-500" />
+                              <span>Follow Up</span>
+                            </Link>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}
+                  {(data?.allOutstandingStudents || data?.topOutstandingStudents || []).length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-400">
+                        No students with outstanding balances match the selected filters.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
-
-          <div className="pt-3 border-t border-slate-100 mt-2">
-            <button
-              type="button"
-              onClick={() => setShowAllClassesModal(true)}
-              className="text-xs font-semibold text-[#15803D] hover:text-[#166534] hover:underline cursor-pointer flex items-center gap-1"
-            >
-              <span>View All Classes</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
         </div>
+      )}
 
-        {/* Outstanding Dues by Aging (5 cols) */}
-        <div className="lg:col-span-5 bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between gap-3 mb-4">
-              <div>
-                <h2 className="text-base font-bold text-[#141A2E]">Outstanding Dues by Aging</h2>
-                <p className="text-[11px] text-[#5B6478]">Overdue balance categorized by invoice maturity</p>
-              </div>
-              <button
-                type="button"
-                onClick={handleExportAging}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E6EAF3] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export</span>
-              </button>
-            </div>
-
-            {/* Visual Histogram Chart */}
-            <div className="pt-6 pb-2">
-              <div className="grid grid-cols-5 gap-3 items-end h-44 border-b border-slate-100 pb-2">
-                {data?.agingAnalysis.map((a) => {
-                  const maxAgingAmount = 45000000;
-                  const heightPct = Math.max(15, Math.min(100, (a.amount_paise / maxAgingAmount) * 100));
-
-                  return (
-                    <div key={a.bucket} className="flex flex-col items-center h-full justify-end group">
-                      {/* Floating Amount Badge above bar */}
-                      <span className="text-[11px] font-bold text-slate-800 mb-1.5 tabular-nums text-center">
-                        {fmtRupees(a.amount_paise)}
-                      </span>
-
-                      {/* Bar */}
-                      <div
-                        className="w-full rounded-t-lg transition-transform group-hover:scale-y-105 origin-bottom shadow-2xs"
-                        style={{
-                          height: `${heightPct}%`,
-                          backgroundColor: a.color,
-                        }}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Labels and Invoice Counts below each bar */}
-              <div className="grid grid-cols-5 gap-3 pt-2 text-center">
-                {data?.agingAnalysis.map((a) => (
-                  <div key={a.bucket}>
-                    <p className="text-[11px] font-semibold text-slate-700 truncate">{a.label}</p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">{a.invoice_count} invoices</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-slate-100 mt-2 text-[11px] text-slate-400 flex items-center justify-between">
-            <span>As-of date: Today (IST)</span>
-            <Link
-              to="/admin/fees/defaulters"
-              className="text-xs font-semibold text-[#15803D] hover:underline flex items-center gap-1"
-            >
-              <span>View Defaulters Register</span>
-              <ArrowRight className="w-3 h-3" />
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      {/* ─── 6. Row 4: Top Students with Outstanding Dues & Recent Transactions ─ */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Top Students with Outstanding Dues */}
+      {/* Tab 4: Transactions */}
+      {activeTab === "transactions" && (
         <div className="bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs">
           <div className="flex items-center justify-between gap-3 mb-3">
             <div>
-              <h2 className="text-base font-bold text-[#141A2E]">Top Students with Outstanding Dues</h2>
-              <p className="text-[11px] text-[#5B6478]">Highest pending balances requiring immediate followup</p>
+              <h2 className="text-sm font-bold text-[#141A2E]">Fee Receipts Ledger</h2>
+              <p className="text-[11px] text-[#5B6478]">Active receipts matching filters (click receipt number to view or print)</p>
             </div>
-            <Link
-              to="/admin/fees/defaulters"
-              className="text-xs font-semibold text-[#15803D] hover:underline"
-            >
-              View All
+            <Link to="/admin/fees/collections" className="text-xs font-semibold text-[#2158E0] hover:underline">
+              Open Collections Register
             </Link>
           </div>
 
@@ -1152,211 +1246,241 @@ export default function FeeReportsPage() {
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-100 text-slate-500 font-semibold text-left">
-                  <th className="py-2.5 px-2">Student</th>
-                  <th className="py-2.5 px-2">Class</th>
-                  <th className="py-2.5 px-2">Total Billed</th>
-                  <th className="py-2.5 px-2">Paid Amount</th>
-                  <th className="py-2.5 px-2">Balance Due</th>
-                  <th className="py-2.5 px-2">Due Date</th>
-                  <th className="py-2.5 px-2">Status</th>
-                  <th className="py-2.5 px-2 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-[#141A2E]">
-                {data?.topOutstandingStudents.map((s) => (
-                  <tr key={s.student_id} className="hover:bg-slate-50/70 transition-colors">
-                    {/* Student Name with Initials Badge */}
-                    <td className="py-3 px-2">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-full bg-blue-100 text-[#2158E0] font-bold text-[10px] flex items-center justify-center shrink-0">
-                          {s.initials}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-semibold text-slate-800 truncate">{s.student_name}</p>
-                          <p className="text-[10px] text-slate-400 font-mono truncate">{s.admission_no}</p>
-                        </div>
-                      </div>
-                    </td>
-
-                    {/* Class */}
-                    <td className="py-3 px-2 text-slate-700 font-medium">{s.class_name}</td>
-
-                    {/* Total Billed */}
-                    <td className="py-3 px-2 tabular-nums">{fmtRupees(s.total_billed_paise)}</td>
-
-                    {/* Paid Amount */}
-                    <td className="py-3 px-2 tabular-nums text-slate-500">{fmtRupees(s.paid_amount_paise)}</td>
-
-                    {/* Balance Due */}
-                    <td className="py-3 px-2 tabular-nums font-bold text-slate-900">{fmtRupees(s.balance_due_paise)}</td>
-
-                    {/* Due Date */}
-                    <td className="py-3 px-2 text-slate-600 whitespace-nowrap">{s.due_date}</td>
-
-                    {/* Status Badge */}
-                    <td className="py-3 px-2 whitespace-nowrap">
-                      {s.status === "Overdue" ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                          Overdue
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                          Due Soon
-                        </span>
-                      )}
-                    </td>
-
-                    {/* Actions Menu */}
-                    <td className="py-3 px-2 text-right relative">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenStudentMenuId(openStudentMenuId === s.student_id ? null : s.student_id);
-                        }}
-                        className="p-1 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
-                        title="Student Actions"
-                      >
-                        <MoreHorizontal className="w-4 h-4" />
-                      </button>
-
-                      {/* Dropdown Menu */}
-                      {openStudentMenuId === s.student_id && (
-                        <div
-                          className="absolute right-0 top-full mt-1 w-44 bg-white border border-[#E6EAF3] rounded-xl shadow-lg z-30 p-1.5 text-left text-xs"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenStudentMenuId(null);
-                              handleOpenCollectForStudent(s.student_id);
-                            }}
-                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
-                          >
-                            <CreditCard className="w-3.5 h-3.5 text-[#15803D]" />
-                            <span>Collect Fee</span>
-                          </button>
-                          <Link
-                            to={`/admin/fees/students/${s.student_id}`}
-                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-50 font-medium"
-                          >
-                            <User className="w-3.5 h-3.5 text-blue-500" />
-                            <span>Student Ledger</span>
-                          </Link>
-                          <Link
-                            to={`/admin/fees/defaulters?search=${encodeURIComponent(s.student_name)}`}
-                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-50 font-medium"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5 text-amber-500" />
-                            <span>Send Reminder</span>
-                          </Link>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Recent Fee Transactions */}
-        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs">
-          <div className="flex items-center justify-between gap-3 mb-3">
-            <div>
-              <h2 className="text-base font-bold text-[#141A2E]">Recent Fee Transactions</h2>
-              <p className="text-[11px] text-[#5B6478]">Latest receipts issued across cash, bank, UPI, and online</p>
-            </div>
-            <Link
-              to="/admin/fees/collections"
-              className="text-xs font-semibold text-[#15803D] hover:underline"
-            >
-              View All
-            </Link>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-100 text-slate-500 font-semibold text-left">
-                  <th className="py-2.5 px-2">Date & Time</th>
+                  <th className="py-2.5 px-2">Date</th>
                   <th className="py-2.5 px-2">Receipt No.</th>
                   <th className="py-2.5 px-2">Student</th>
+                  <th className="py-2.5 px-2">Applied To</th>
                   <th className="py-2.5 px-2">Amount</th>
                   <th className="py-2.5 px-2">Method</th>
                   <th className="py-2.5 px-2 text-right">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-[#141A2E]">
-                {data?.recentTransactions.map((t) => (
+                {(data?.allFilteredTransactions || data?.recentTransactions || []).map((t) => (
                   <tr key={t.receipt_id} className="hover:bg-slate-50/70 transition-colors">
-                    {/* Date & Time */}
                     <td className="py-3 px-2 text-slate-600 whitespace-nowrap">{t.date_time}</td>
-
-                    {/* Receipt No. Link */}
                     <td className="py-3 px-2 whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => handleOpenReceiptModal(t)}
-                        className="font-semibold text-[#15803D] hover:text-[#166534] hover:underline cursor-pointer"
-                        title="View Official Receipt"
+                        className="font-semibold text-[#2158E0] hover:underline cursor-pointer"
                       >
                         {t.receipt_no}
                       </button>
                     </td>
-
-                    {/* Student */}
                     <td className="py-3 px-2 font-medium text-slate-800">{t.student_name}</td>
-
-                    {/* Amount */}
-                    <td className="py-3 px-2 tabular-nums font-semibold text-slate-900">
-                      {fmtRupees(t.amount_paise)}
+                    <td className="py-3 px-2 text-slate-500">
+                      {t.invoice_ref === "Advance Deposit" ? (
+                        <FeeStatusBadge variant="info" label="Advance Deposit" />
+                      ) : (
+                        t.invoice_ref
+                      )}
                     </td>
-
-                    {/* Payment Method */}
+                    <td className="py-3 px-2 tabular-nums font-semibold text-slate-900">{fmtRupees(t.amount_paise)}</td>
                     <td className="py-3 px-2 text-slate-700">{t.payment_method}</td>
-
-                    {/* Status Badge */}
                     <td className="py-3 px-2 text-right">
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        Received
-                      </span>
+                      <FeeStatusBadge variant="paid" label="Received" />
                     </td>
                   </tr>
                 ))}
+                {(data?.allFilteredTransactions || data?.recentTransactions || []).length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-slate-400">
+                      No transactions recorded for the selected filters.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* ─── 7. More Filters Modal ─────────────────────────────────────────── */}
+      {/* Tab 5: Previous Year Balance Report */}
+      {activeTab === "previous_year" && (
+        <div className="space-y-4">
+          <div className="bg-white border border-[#E6EAF3] rounded-2xl p-5 shadow-2xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-[#141A2E]">
+                  Previous Year Balance Report
+                </h2>
+                <p className="text-[11px] text-[#5B6478]">
+                  Separated historical arrears, authorized adjustments, recoveries, and remaining balances (does not inflate current year fee structure demand).
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!prevYearReport) return;
+                    const buf = await exportPreviousYearBalanceReportExcel(
+                      prevYearReport,
+                      school?.name || "School Report"
+                    );
+                    const blob = new Blob([buf], {
+                      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `Previous_Year_Balance_Report_${getTodayIST()}.xlsx`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    showToast("Previous Year Balance Report exported to Excel.");
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E6EAF3] bg-white hover:bg-slate-50 text-xs font-semibold text-[#141A2E] cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-[#1FAE7A]" />
+                  <span>Export Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!prevYearReport) return;
+                    const html = generatePreviousYearReportPrintHTML(
+                      prevYearReport,
+                      school?.name || "School Fee Report",
+                      currentYearLabel
+                    );
+                    const win = window.open("", "_blank");
+                    if (win) {
+                      win.document.write(html);
+                      win.document.close();
+                      win.focus();
+                      setTimeout(() => win.print(), 250);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E6EAF3] bg-white hover:bg-slate-50 text-xs font-semibold text-[#141A2E] cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5 text-[#2158E0]" />
+                  <span>Print A4</span>
+                </button>
+                <Link
+                  to="/admin/fees/setup/previous-balance"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#2158E0] text-white text-xs font-semibold"
+                >
+                  <span>Manage</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            </div>
+
+            {prevYearReport && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 border border-[#E6EAF3]">
+                  <p className="text-[11px] text-[#5B6478]">Original Arrears</p>
+                  <p className="text-lg font-bold text-[#141A2E]">
+                    {formatPaise(prevYearReport.summary.total_original_paise)}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-[#E6EAF3]">
+                  <p className="text-[11px] text-[#5B6478]">Adjustments</p>
+                  <p className="text-lg font-bold text-[#141A2E]">
+                    {formatPaise(prevYearReport.summary.total_adjustments_paise)}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <p className="text-[11px] text-emerald-800">Amount Recovered</p>
+                  <p className="text-lg font-bold text-[#1FAE7A]">
+                    {formatPaise(prevYearReport.summary.total_recovered_paise)}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                  <p className="text-[11px] text-amber-800">Outstanding Balance</p>
+                  <p className="text-lg font-bold text-amber-900">
+                    {formatPaise(prevYearReport.summary.total_outstanding_paise)}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="border-b border-[#E6EAF3] text-[#5B6478] font-semibold">
+                    <th className="py-2.5 px-2">Adm No</th>
+                    <th className="py-2.5 px-2">Student Name</th>
+                    <th className="py-2.5 px-2">Class & Section</th>
+                    <th className="py-2.5 px-2">Previous Year</th>
+                    <th className="py-2.5 px-2 text-right">Original</th>
+                    <th className="py-2.5 px-2 text-right">Adjustments</th>
+                    <th className="py-2.5 px-2 text-right">Paid</th>
+                    <th className="py-2.5 px-2 text-right">Outstanding</th>
+                    <th className="py-2.5 px-2">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-[#141A2E]">
+                  {!prevYearReport || prevYearReport.items.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center text-slate-400">
+                        No previous year balance records found for selected session/filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    prevYearReport.items.map((it) => (
+                      <tr key={it.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-2 font-mono font-semibold">{it.admission_no}</td>
+                        <td className="py-2.5 px-2 font-medium">{it.student_name}</td>
+                        <td className="py-2.5 px-2 text-slate-600">
+                          {it.section_name ? `${it.class_name} - ${it.section_name}` : it.class_name}
+                        </td>
+                        <td className="py-2.5 px-2">{it.source_academic_year_label}</td>
+                        <td className="py-2.5 px-2 text-right font-mono">
+                          {formatPaise(it.original_amount_paise)}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono">
+                          {formatPaise(it.adjustments_paise)}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono text-[#1FAE7A]">
+                          {formatPaise(it.paid_paise)}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono font-bold">
+                          {formatPaise(it.outstanding_paise)}
+                        </td>
+                        <td className="py-2.5 px-2 uppercase font-semibold text-[10px]">
+                          {it.status.replace(/_/g, " ")}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* More Filters Modal */}
       {showMoreFilters && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
           <div className="bg-white border border-[#E6EAF3] rounded-2xl w-full max-w-lg shadow-xl p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
-                <SlidersHorizontal className="w-4 h-4 text-[#15803D]" />
+                <SlidersHorizontal className="w-4 h-4 text-[#2158E0]" />
                 <h3 className="font-bold text-sm text-[#141A2E]">Advanced Report Filters</h3>
               </div>
-              <button aria-label="Close"
+              <button
+                aria-label="Close"
                 type="button"
                 onClick={() => setShowMoreFilters(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100"
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              {/* Payment Method */}
               <div>
-                <label htmlFor="feereportspage-payment-method" className="block font-semibold text-slate-600 mb-1">Payment Method</label>
-                <select id="feereportspage-payment-method" aria-label="Payment Method"
+                <label htmlFor="feereportspage-payment-method" className="block font-semibold text-slate-600 mb-1">
+                  Payment Method
+                </label>
+                <select
+                  id="feereportspage-payment-method"
+                  aria-label="Payment Method"
                   value={paymentMethodFilter}
                   onChange={(e) => setPaymentMethodFilter(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#15803D]"
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#2158E0]"
                 >
                   <option value="all">All Payment Methods</option>
                   <option value="upi">UPI</option>
@@ -1367,29 +1491,35 @@ export default function FeeReportsPage() {
                 </select>
               </div>
 
-              {/* Invoice Status */}
               <div>
-                <label htmlFor="feereportspage-invoice-status" className="block font-semibold text-slate-600 mb-1">Invoice Status</label>
-                <select id="feereportspage-invoice-status" aria-label="Invoice Status"
+                <label htmlFor="feereportspage-invoice-status" className="block font-semibold text-slate-600 mb-1">
+                  Due Status
+                </label>
+                <select
+                  id="feereportspage-invoice-status"
+                  aria-label="Invoice Status"
                   value={invoiceStatusFilter}
                   onChange={(e) => setInvoiceStatusFilter(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#15803D]"
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#2158E0]"
                 >
                   <option value="all">All Statuses</option>
-                  <option value="paid">Paid in Full</option>
-                  <option value="partial">Partially Paid</option>
+                  <option value="paid">Paid</option>
+                  <option value="partial">Partial</option>
                   <option value="pending">Pending</option>
                   <option value="overdue">Overdue</option>
                 </select>
               </div>
 
-              {/* Concession Type */}
               <div>
-                <label htmlFor="feereportspage-concession-type" className="block font-semibold text-slate-600 mb-1">Concession Type</label>
-                <select id="feereportspage-concession-type" aria-label="Concession Type"
+                <label htmlFor="feereportspage-concession-type" className="block font-semibold text-slate-600 mb-1">
+                  Concession Type
+                </label>
+                <select
+                  id="feereportspage-concession-type"
+                  aria-label="Concession Type"
                   value={concessionTypeFilter}
                   onChange={(e) => setConcessionTypeFilter(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#15803D]"
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#2158E0]"
                 >
                   <option value="all">All Concession Types</option>
                   <option value="sibling">Sibling Discount</option>
@@ -1399,13 +1529,16 @@ export default function FeeReportsPage() {
                 </select>
               </div>
 
-              {/* Aging Bucket */}
               <div>
-                <label htmlFor="feereportspage-overdue-aging" className="block font-semibold text-slate-600 mb-1">Overdue Aging</label>
-                <select id="feereportspage-overdue-aging" aria-label="Overdue Aging"
+                <label htmlFor="feereportspage-overdue-aging" className="block font-semibold text-slate-600 mb-1">
+                  Overdue Aging
+                </label>
+                <select
+                  id="feereportspage-overdue-aging"
+                  aria-label="Overdue Aging"
                   value={agingFilter}
                   onChange={(e) => setAgingFilter(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#15803D]"
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#2158E0]"
                 >
                   <option value="all">All Aging Buckets</option>
                   <option value="not_due">Not Yet Due</option>
@@ -1416,24 +1549,31 @@ export default function FeeReportsPage() {
                 </select>
               </div>
 
-              {/* Custom Date Range */}
               <div>
-                <label htmlFor="feereportspage-start-date" className="block font-semibold text-slate-600 mb-1">Start Date</label>
-                <input id="feereportspage-start-date" aria-label="Start Date"
+                <label htmlFor="feereportspage-start-date" className="block font-semibold text-slate-600 mb-1">
+                  Start Date
+                </label>
+                <input
+                  id="feereportspage-start-date"
+                  aria-label="Start Date"
                   type="date"
                   value={customStartDate}
                   onChange={(e) => setCustomStartDate(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#15803D]"
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#2158E0]"
                 />
               </div>
 
               <div>
-                <label htmlFor="feereportspage-end-date" className="block font-semibold text-slate-600 mb-1">End Date</label>
-                <input id="feereportspage-end-date" aria-label="End Date"
+                <label htmlFor="feereportspage-end-date" className="block font-semibold text-slate-600 mb-1">
+                  End Date
+                </label>
+                <input
+                  id="feereportspage-end-date"
+                  aria-label="End Date"
                   type="date"
                   value={customEndDate}
                   onChange={(e) => setCustomEndDate(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#15803D]"
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#2158E0]"
                 />
               </div>
             </div>
@@ -1446,7 +1586,6 @@ export default function FeeReportsPage() {
               >
                 Reset Filters
               </button>
-
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1457,11 +1596,8 @@ export default function FeeReportsPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowMoreFilters(false);
-                    loadReports(true);
-                  }}
-                  className="px-4 py-1.5 rounded-xl bg-[#15803D] text-white text-xs font-semibold hover:bg-[#166534] shadow-xs cursor-pointer"
+                  onClick={() => setShowMoreFilters(false)}
+                  className="px-4 py-1.5 rounded-xl bg-[#2158E0] text-white text-xs font-semibold hover:bg-[#1946B8] shadow-xs cursor-pointer"
                 >
                   Apply Filters
                 </button>
@@ -1471,73 +1607,6 @@ export default function FeeReportsPage() {
         </div>
       )}
 
-      {/* ─── 8. All Classes Modal ─────────────────────────────────────────── */}
-      {showAllClassesModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 animate-in fade-in duration-200">
-          <div className="bg-white border border-[#E6EAF3] rounded-2xl w-full max-w-2xl shadow-xl p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="font-bold text-sm text-[#141A2E]">All Classes Collection Summary</h3>
-                <p className="text-[11px] text-slate-500">Comprehensive overview of all classes and sections</p>
-              </div>
-              <button aria-label="Close"
-                type="button"
-                onClick={() => setShowAllClassesModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="overflow-y-auto max-h-96">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-slate-100 text-slate-500 font-semibold text-left">
-                    <th className="py-2 px-2">Class</th>
-                    <th className="py-2 px-2">Total Billed</th>
-                    <th className="py-2 px-2">Collected</th>
-                    <th className="py-2 px-2">Outstanding</th>
-                    <th className="py-2 px-2 text-right">Collection %</th>
-                    <th className="py-2 px-2 text-right">Students with Dues</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-[#141A2E]">
-                  {data?.classSummaries.map((c) => (
-                    <tr key={c.class_id} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-2 font-semibold text-slate-800">{c.class_name}</td>
-                      <td className="py-2.5 px-2 tabular-nums">{fmtRupees(c.total_billed_paise)}</td>
-                      <td className="py-2.5 px-2 tabular-nums font-medium text-emerald-700">
-                        {fmtRupees(c.collected_paise)}
-                      </td>
-                      <td className="py-2.5 px-2 tabular-nums font-semibold text-slate-700">
-                        {fmtRupees(c.outstanding_paise)}
-                      </td>
-                      <td className="py-2.5 px-2 text-right tabular-nums font-medium">
-                        {c.collection_pct.toFixed(1)}%
-                      </td>
-                      <td className="py-2.5 px-2 text-right tabular-nums text-slate-500">
-                        {c.students_with_dues_count} / {c.total_students_count}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="flex justify-end pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setShowAllClassesModal(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ─── 9. Receipt Details Modal ──────────────────────────────────────── */}
       <ReceiptDetailsModal
         transaction={selectedTransactionForModal}
         onClose={() => setSelectedTransactionForModal(null)}

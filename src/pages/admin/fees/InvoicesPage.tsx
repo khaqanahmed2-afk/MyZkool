@@ -5,7 +5,6 @@ import {
   Plus,
   Download,
   Eye,
-  Send,
   CreditCard,
   AlertCircle,
   CheckCircle2,
@@ -15,10 +14,8 @@ import {
   X,
   RefreshCw,
   Layers,
-  Upload,
   MoreHorizontal,
   ChevronDown,
-  Users,
   IndianRupee,
   Wallet,
   Filter,
@@ -29,9 +26,11 @@ import {
   RotateCcw,
   Calendar,
   AlertTriangle,
+  Send,
 } from "lucide-react";
 import { useAuth } from "../../../hooks/useAuth";
 import { getClassesWithSections } from "../../../services/classSectionService";
+import { getAcademicYearsForSchool } from "../../../services/academicService";
 import { getFeeTerms } from "../../../services/feeSetupService";
 import {
   getStudentFeeSummaries,
@@ -49,7 +48,6 @@ import type { FeeTerm } from "../../../types/fees";
 
 // Modals and Drawers
 import { BulkGenerateModal } from "../../../components/admin/fees/BulkGenerateModal";
-import { ImportInvoicesModal } from "../../../components/admin/fees/ImportInvoicesModal";
 import { SendRemindersDrawer } from "../../../components/admin/fees/SendRemindersDrawer";
 import { StudentFeeLedgerDrawer } from "../../../components/admin/fees/StudentFeeLedgerDrawer";
 
@@ -108,7 +106,7 @@ function getAvatarColor(name: string): string {
 
 export default function InvoicesPage() {
   const navigate = useNavigate();
-  const { school } = useAuth() as any;
+  const { school, currentAcademicYear } = useAuth() as any;
   const schoolId = school?.id || "";
   const schoolName = school?.name || "School";
 
@@ -174,7 +172,6 @@ export default function InvoicesPage() {
 
   // Bulk Modals
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
-  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   // Common Metadata
   const [academicYears, setAcademicYears] = useState<any[]>([]);
@@ -204,19 +201,24 @@ export default function InvoicesPage() {
     return () => document.removeEventListener("click", handleClickOutside);
   }, []);
 
-  // Load Metadata (Classes, Sections, Academic Years, Terms)
+  // Load Metadata (Classes, Sections, Academic Years, Terms) from Supabase/Service
   useEffect(() => {
     if (!schoolId) return;
 
-    // Academic Years
-    const storedYears = typeof localStorage !== "undefined"
-      ? JSON.parse(localStorage.getItem(`myzkool_academic_years_${schoolId}`) || "[]")
-      : [];
-    setAcademicYears(storedYears);
-    const currentYear = storedYears.find((y: any) => y.is_current) || storedYears[0];
-    if (currentYear && !selectedYearId) {
-      setSelectedYearId(currentYear.id);
-    }
+    getAcademicYearsForSchool(schoolId)
+      .then(({ academicYears: ays }) => {
+        if (ays && ays.length > 0) {
+          setAcademicYears(ays);
+          const preferred =
+            (currentAcademicYear?.id && ays.find((y: any) => y.id === currentAcademicYear.id)) ||
+            ays.find((y: any) => y.is_current) ||
+            ays[0];
+          if (preferred && !selectedYearId) {
+            setSelectedYearId(preferred.id);
+          }
+        }
+      })
+      .catch(() => {});
 
     // Classes & Sections
     getClassesWithSections(schoolId)
@@ -228,10 +230,10 @@ export default function InvoicesPage() {
       .catch((err) => console.error("Failed to load classes", err));
 
     // Fee Terms
-    getFeeTerms(schoolId, selectedYearId || undefined)
+    getFeeTerms(schoolId, selectedYearId || currentAcademicYear?.id || undefined)
       .then(({ terms: t }) => setTerms(t || []))
       .catch(() => { });
-  }, [schoolId, selectedYearId]);
+  }, [schoolId, selectedYearId, currentAcademicYear?.id]);
 
   // ───────────────────────────────────────────────────────────────────────────
   // FETCH STUDENT-WISE FEE SUMMARIES
@@ -289,6 +291,14 @@ export default function InvoicesPage() {
 
   useEffect(() => {
     loadStudentFeeSummaries();
+  }, [loadStudentFeeSummaries]);
+
+  useEffect(() => {
+    const handleFeeUpdated = () => {
+      loadStudentFeeSummaries();
+    };
+    window.addEventListener("myzkool:fee-updated", handleFeeUpdated);
+    return () => window.removeEventListener("myzkool:fee-updated", handleFeeUpdated);
   }, [loadStudentFeeSummaries]);
 
   // Reset Filters to Intended Baseline
@@ -450,11 +460,11 @@ export default function InvoicesPage() {
 
   // Open Collect Fee Counter for specific student (Full-page counter)
   const handleOpenCollect = (studentId?: string) => {
-    if (studentId) {
-      navigate(`/admin/fees/collect?student=${encodeURIComponent(studentId)}`);
-    } else {
-      navigate("/admin/fees/collect");
-    }
+    const params = new URLSearchParams();
+    if (studentId) params.set("student", studentId);
+    if (selectedYearId) params.set("academicYearId", selectedYearId);
+    const qs = params.toString();
+    navigate(qs ? `/admin/fees/collect?${qs}` : "/admin/fees/collect");
   };
 
   if (!schoolId) {
@@ -473,34 +483,16 @@ export default function InvoicesPage() {
 
   return (
     <div className="max-w-[1440px] mx-auto py-6 px-4 sm:px-6 space-y-5">
-      {/* ── 1. Page Header: Breadcrumb, Title & Primary Actions ── */}
+      {/* ── 1. Page Header: Clean Title & Primary Actions ── */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          {/* Breadcrumb */}
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-1 font-medium">
-            <span>Admin</span>
-            <span className="text-slate-400">/</span>
-            <span>Fees</span>
-            <span className="text-slate-400">/</span>
-            <span className="text-slate-800 font-semibold">Student Fee Management</span>
-          </div>
-          {/* Main Title & Description */}
-          <h1 className="text-2xl font-bold text-slate-900 font-display tracking-tight">Student Fee Management</h1>
-          <p className="text-xs text-slate-500 mt-0.5">Manage student fee dues, generate term invoices, track payments, and issue receipts.</p>
+          <h1 className="text-2xl font-bold text-[#141A2E] font-display tracking-tight">Student Fees</h1>
+          <p className="text-xs text-[#5B6478] mt-0.5">View student balances, manage fee dues, and record payments.</p>
         </div>
 
         {/* Primary Action Buttons */}
         <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleOpenReminders}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5 text-slate-500" />
-            <span>Send Reminders</span>
-          </button>
-
-          {/* Bulk Actions Dropdown */}
+          {/* Bulk & Utility Actions Dropdown */}
           <div className="relative">
             <button
               type="button"
@@ -508,9 +500,9 @@ export default function InvoicesPage() {
                 e.stopPropagation();
                 setIsBulkActionsDropdownOpen(!isBulkActionsDropdownOpen);
               }}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#E6EAF3] text-[#141A2E] rounded-xl text-xs font-semibold hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
             >
-              <span>Bulk Actions</span>
+              <span>Actions</span>
               <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
             </button>
 
@@ -530,17 +522,6 @@ export default function InvoicesPage() {
                   >
                     <Layers className="w-3.5 h-3.5 text-slate-400" />
                     Bulk Generate Invoices
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsBulkActionsDropdownOpen(false);
-                      setIsImportModalOpen(true);
-                    }}
-                    className="w-full text-left px-3.5 py-2 text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-slate-400" />
-                    Import Records
                   </button>
                 </div>
                 <div className="py-1">
@@ -596,99 +577,87 @@ export default function InvoicesPage() {
         </div>
       )}
 
-      {/* ── 2. 7 Financial Summary KPI Cards Directly Below Header ── */}
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
-        {/* Card 1: Total Enrolled Students */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-1">
-          <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-2">
-            <Users className="w-4 h-4" />
+      {/* ── 2. 4 Reconciled Summary Financial Cards ── */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Card 1: Total Fees (Net Assessed) */}
+        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 shadow-2xs">
+          <div className="flex items-center justify-between mb-2">
+            <div className="w-9 h-9 rounded-xl bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center">
+              <IndianRupee className="w-4 h-4" />
+            </div>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+              {studentMetrics.total_enrolled_count ?? studentMetrics.total_students_count} students
+            </span>
           </div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums font-display">
-            {studentMetrics.total_enrolled_count ?? studentMetrics.total_students_count}
-          </div>
-          <div className="text-xs font-semibold text-slate-800">Total Enrolled</div>
-          <div className="text-[11px] text-slate-400">across all classes</div>
-        </div>
-
-        {/* Card 2: Structure Assigned (Fee-Eligible) */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-1">
-          <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-2">
-            <Layers className="w-4 h-4" />
-          </div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums font-display">
-            {studentMetrics.structure_assigned_count ?? 0}
-          </div>
-          <div className="text-xs font-semibold text-slate-800">Structure Assigned</div>
-          <div className="text-[11px] text-indigo-600 font-medium">active fee structures</div>
-        </div>
-
-        {/* Card 3: Total Billed / Fees */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-1">
-          <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-2">
-            <IndianRupee className="w-4 h-4" />
-          </div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums font-display">
+          <div className="text-xl font-bold text-[#141A2E] tabular-nums font-display">
             {formatINR(studentMetrics.total_fees_paise)}
           </div>
-          <div className="text-xs font-semibold text-slate-800">Total Billed</div>
-          <div className="text-[11px] text-slate-400">
-            {studentMetrics.students_with_invoices_count ?? studentMetrics.total_students_with_records} with invoices
+          <div className="text-xs font-semibold text-[#141A2E] mt-1">Total Fees</div>
+          <div className="text-[11px] text-[#5B6478] mt-0.5 truncate">
+            {(studentMetrics.total_concessions_paise || 0) > 0
+              ? `Gross ${formatINR(studentMetrics.total_gross_paise || studentMetrics.total_fees_paise)} − ${formatINR(studentMetrics.total_concessions_paise || 0)} waivers`
+              : `${studentMetrics.students_with_invoices_count ?? studentMetrics.total_students_with_records} students billed`}
           </div>
         </div>
 
-        {/* Card 4: Total Collected */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-1">
-          <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-2">
-            <Wallet className="w-4 h-4" />
+        {/* Card 2: Paid Against Fees */}
+        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 shadow-2xs">
+          <div className="flex items-center justify-between mb-2">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <Wallet className="w-4 h-4" />
+            </div>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+              {studentMetrics.collection_percentage}% settled
+            </span>
           </div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums font-display">
+          <div className="text-xl font-bold text-[#141A2E] tabular-nums font-display">
             {formatINR(studentMetrics.total_collected_paise)}
           </div>
-          <div className="text-xs font-semibold text-slate-800">Total Collected</div>
-          <div className="text-[11px] text-emerald-600 font-medium">
-            {studentMetrics.collection_percentage}% collection
+          <div className="text-xs font-semibold text-[#141A2E] mt-1">Paid Against Fees</div>
+          <div className="text-[11px] text-[#5B6478] mt-0.5 truncate">
+            {(studentMetrics.total_advance_credit_paise || 0) > 0
+              ? `Advance credit pool: ${formatINR(studentMetrics.total_advance_credit_paise || 0)}`
+              : `${studentMetrics.fully_paid_count} fully paid • ${studentMetrics.partially_paid_count} partial`}
           </div>
         </div>
 
-        {/* Card 5: Total Pending */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-1">
-          <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mb-2">
-            <AlertCircle className="w-4 h-4" />
+        {/* Card 3: Net Payable Outstanding */}
+        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 shadow-2xs">
+          <div className="flex items-center justify-between mb-2">
+            <div className="w-9 h-9 rounded-xl bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center">
+              <AlertCircle className="w-4 h-4" />
+            </div>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+              {studentMetrics.with_dues_count} with dues
+            </span>
           </div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums font-display">
-            {formatINR(studentMetrics.total_pending_paise)}
+          <div className="text-xl font-bold text-[#141A2E] tabular-nums font-display">
+            {formatINR(studentMetrics.net_pending_paise ?? studentMetrics.total_pending_paise)}
           </div>
-          <div className="text-xs font-semibold text-slate-800">Total Pending</div>
-          <div className="text-[11px] text-amber-600 font-medium">
-            {studentMetrics.with_dues_count} with dues
+          <div className="text-xs font-semibold text-[#141A2E] mt-1">Net Payable</div>
+          <div className="text-[11px] text-[#5B6478] mt-0.5 truncate">
+            {(studentMetrics.eligible_advance_credit_paise || 0) > 0
+              ? `Gross ${formatINR(studentMetrics.total_pending_paise)} − ${formatINR(studentMetrics.eligible_advance_credit_paise || 0)} credit`
+              : `${studentMetrics.with_dues_percentage}% of total students`}
           </div>
         </div>
 
-        {/* Card 6: Overdue Amount */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-1">
-          <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center mb-2">
-            <Clock className="w-4 h-4" />
+        {/* Card 4: Overdue Balance */}
+        <div className="bg-white border border-[#E6EAF3] rounded-2xl p-4 shadow-2xs">
+          <div className="flex items-center justify-between mb-2">
+            <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+              <Clock className="w-4 h-4" />
+            </div>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">
+              {studentMetrics.overdue_count} overdue
+            </span>
           </div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums font-display">
+          <div className="text-xl font-bold text-rose-600 tabular-nums font-display">
             {formatINR(studentMetrics.total_overdue_paise)}
           </div>
-          <div className="text-xs font-semibold text-slate-800">Overdue Amount</div>
-          <div className="text-[11px] text-rose-600 font-medium">
-            {studentMetrics.overdue_count} overdue
-          </div>
-        </div>
-
-        {/* Card 7: Students with Dues */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-1">
-          <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center mb-2">
-            <Users className="w-4 h-4" />
-          </div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums font-display">
-            {studentMetrics.with_dues_count}
-          </div>
-          <div className="text-xs font-semibold text-slate-800">Students with Dues</div>
-          <div className="text-[11px] text-purple-600 font-medium">
-            {studentMetrics.with_dues_percentage}% of total
+          <div className="text-xs font-semibold text-[#141A2E] mt-1">Overdue Balance</div>
+          <div className="text-[11px] text-[#5B6478] mt-0.5 truncate">
+            {studentMetrics.overdue_percentage}% of net demand
           </div>
         </div>
       </div>
@@ -802,6 +771,25 @@ export default function InvoicesPage() {
               <option value="with_dues">With Dues</option>
             </select>
 
+            {/* Scope Filter */}
+            <select
+              aria-label="Student Scope Filter"
+              value={quickPill}
+              onChange={(e) => {
+                setQuickPill(e.target.value as any);
+                setStudentPage(1);
+              }}
+              className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-700 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer shadow-2xs"
+            >
+              <option value="with_invoices">Billed Students ({studentMetrics.students_with_invoices_count || studentMetrics.total_students_with_records})</option>
+              <option value="all">All Enrolled ({studentMetrics.total_enrolled_count || studentMetrics.total_students_count})</option>
+              <option value="with_dues">With Dues ({studentMetrics.with_dues_count})</option>
+              <option value="overdue">Overdue ({studentMetrics.overdue_count})</option>
+              <option value="structure_assigned">Structure Assigned ({studentMetrics.structure_assigned_count || 0})</option>
+              <option value="transport_only">Transport Only ({studentMetrics.transport_only_count || 0})</option>
+              <option value="fully_paid">Fully Paid ({studentMetrics.fully_paid_count})</option>
+            </select>
+
             {/* Transport Filter */}
             <select
               aria-label="Transport Filter"
@@ -890,163 +878,6 @@ export default function InvoicesPage() {
             )}
           </div>
         )}
-
-        {/* Quick Status Pills Matching Reference UI */}
-        <div className="flex items-center gap-2 pt-2 border-t border-slate-100 overflow-x-auto no-scrollbar">
-          <button
-            type="button"
-            onClick={() => {
-              setQuickPill("with_invoices");
-              setStudentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
-              quickPill === "with_invoices"
-                ? "bg-blue-50 text-blue-700 border border-blue-200 font-bold"
-                : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-transparent"
-            }`}
-          >
-            <span>With Invoices</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-md text-[11px] font-bold ${
-                quickPill === "with_invoices" ? "bg-white text-blue-700 shadow-2xs" : "bg-white/80 text-slate-600"
-              }`}
-            >
-              {studentMetrics.students_with_invoices_count || studentMetrics.total_students_with_records}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setQuickPill("structure_assigned");
-              setStudentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
-              quickPill === "structure_assigned"
-                ? "bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold"
-                : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-transparent"
-            }`}
-          >
-            <span>Structure Assigned</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-md text-[11px] font-bold ${
-                quickPill === "structure_assigned" ? "bg-white text-indigo-700 shadow-2xs" : "bg-white/80 text-indigo-700"
-              }`}
-            >
-              {studentMetrics.structure_assigned_count}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setQuickPill("transport_only");
-              setStudentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
-              quickPill === "transport_only"
-                ? "bg-amber-50 text-amber-700 border border-amber-200 font-bold"
-                : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-transparent"
-            }`}
-          >
-            <span>Transport Only</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-md text-[11px] font-bold ${
-                quickPill === "transport_only" ? "bg-white text-amber-700 shadow-2xs" : "bg-white/80 text-amber-700"
-              }`}
-            >
-              {studentMetrics.transport_only_count}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setQuickPill("with_dues");
-              setStudentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
-              quickPill === "with_dues"
-                ? "bg-amber-50 text-amber-700 border border-amber-200 font-bold"
-                : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-transparent"
-            }`}
-          >
-            <span>With Dues</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-md text-[11px] font-bold ${
-                quickPill === "with_dues" ? "bg-white text-amber-700 shadow-2xs" : "bg-white/80 text-rose-600"
-              }`}
-            >
-              {studentMetrics.with_dues_count}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setQuickPill("overdue");
-              setStudentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
-              quickPill === "overdue"
-                ? "bg-rose-50 text-rose-700 border border-rose-200 font-bold"
-                : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-transparent"
-            }`}
-          >
-            <span>Overdue</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-md text-[11px] font-bold ${
-                quickPill === "overdue" ? "bg-white text-rose-700 shadow-2xs" : "bg-white/80 text-rose-600"
-              }`}
-            >
-              {studentMetrics.overdue_count}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setQuickPill("fully_paid");
-              setStudentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
-              quickPill === "fully_paid"
-                ? "bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold"
-                : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-transparent"
-            }`}
-          >
-            <span>Fully Paid</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-md text-[11px] font-bold ${
-                quickPill === "fully_paid" ? "bg-white text-emerald-700 shadow-2xs" : "bg-white/80 text-emerald-700"
-              }`}
-            >
-              {studentMetrics.fully_paid_count}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setQuickPill("all");
-              setStudentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
-              quickPill === "all"
-                ? "bg-slate-200 text-slate-800 border border-slate-300 font-bold"
-                : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-transparent"
-            }`}
-          >
-            <span>All Enrolled</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-md text-[11px] font-bold ${
-                quickPill === "all" ? "bg-white text-slate-800 shadow-2xs" : "bg-white/80 text-slate-600"
-              }`}
-            >
-              {studentMetrics.total_enrolled_count || studentMetrics.total_students_count}
-            </span>
-          </button>
-        </div>
       </div>
 
       {/* Error Alert with Retry Action */}
@@ -1283,7 +1114,7 @@ export default function InvoicesPage() {
                       {/* Academic Year & Fee Structure */}
                       <td className="py-3.5 px-3">
                         <div className="font-semibold text-slate-800 text-[11px]">
-                          {std.academic_year_name || "2026–2027"}
+                          {std.academic_year_name || "Current Session"}
                         </div>
                         {std.has_fee_structure ? (
                           <div
@@ -1592,6 +1423,7 @@ export default function InvoicesPage() {
         studentId={drawerStudentId}
         schoolId={schoolId}
         schoolName={schoolName}
+        academicYearId={selectedYearId || undefined}
         onCollectPayment={(stdId) => {
           setDrawerStudentId(null);
           handleOpenCollect(stdId);
@@ -1628,17 +1460,6 @@ export default function InvoicesPage() {
         onGenerationComplete={() => {
           setIsBulkModalOpen(false);
           setAlertSuccess("Invoices generated successfully.");
-          loadStudentFeeSummaries();
-        }}
-      />
-
-      <ImportInvoicesModal
-        isOpen={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
-        schoolId={schoolId}
-        onImportComplete={() => {
-          setIsImportModalOpen(false);
-          setAlertSuccess("Fee records imported successfully.");
           loadStudentFeeSummaries();
         }}
       />

@@ -118,7 +118,7 @@ export const OnboardingReviewModal: React.FC<Props> = ({
             </div>
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-500">Subdomain:</span>
-              <span className="font-mono text-indigo-600 font-bold">{school.subdomain}.myzkool.com</span>
+              <span className="font-mono text-indigo-600 font-bold">{school.subdomain}.myzkool.in</span>
             </div>
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-500">Official Email:</span>

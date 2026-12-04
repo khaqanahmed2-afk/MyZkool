@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
 import {
   Globe,
@@ -8,66 +8,60 @@ import {
   Eye,
   FileText,
   MessageSquare,
-  TrendingUp,
   Calendar,
-  Sparkles,
-  ArrowRight,
-  CheckCircle2,
-  AlertCircle,
   Copy,
   Check,
   Plus,
-  Palette,
   Image as ImageIcon,
+  Rocket,
+  HardDrive,
+  Bell,
+  Link2,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 import { useAuth } from "../../../hooks/useAuth";
-import {
-  getSchoolWebsite,
-  getWebsiteAnalyticsSummary,
-  getAdmissionEnquiries,
-  formatSchoolWebsiteUrl,
-} from "../../../services/websiteService";
-import type { SchoolWebsite, WebsiteAnalyticsSummary, AdmissionEnquiry } from "../../../types/website";
+import { websiteApiRequest } from "../../../lib/websiteApi";
+import { formatSchoolWebsiteUrl } from "../../../services/websiteService";
+import type { WebsiteOverviewMetrics, SchoolWebsite, AdmissionEnquiry } from "../../../types/website";
 import { WebsiteHeader } from "./WebsiteHeader";
+
+interface OverviewResponse {
+  school: any;
+  website: SchoolWebsite;
+  metrics: WebsiteOverviewMetrics;
+  recentEnquiries: AdmissionEnquiry[];
+}
 
 export default function WebsiteOverviewPage() {
   const { school } = useAuth();
-  const [website, setWebsite] = useState<SchoolWebsite | null>(null);
-  const [analytics, setAnalytics] = useState<WebsiteAnalyticsSummary | null>(null);
-  const [recentEnquiries, setRecentEnquiries] = useState<AdmissionEnquiry[]>([]);
+  const [data, setData] = useState<OverviewResponse | null>(null);
+  const [period, setPeriod] = useState<"today" | "7d" | "30d" | "90d">("7d");
   const [isLoading, setIsLoading] = useState(true);
+  const [isPublishing, setIsPublishing] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const [dateRange, setDateRange] = useState<"today" | "7d" | "30d" | "90d">("7d");
+  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+
+  const loadOverview = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await websiteApiRequest<OverviewResponse>(`/overview?period=${period}`);
+      setData(res);
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Failed to load website overview." });
+    } finally {
+      setIsLoading(false);
+    }
+  }, [period]);
 
   useEffect(() => {
-    let isMounted = true;
-    async function loadData() {
-      if (!school?.id) return;
-      setIsLoading(true);
-      try {
-        const [webRes, analRes, enqRes] = await Promise.all([
-          getSchoolWebsite(school.id),
-          getWebsiteAnalyticsSummary({ schoolId: school.id, period: dateRange }),
-          getAdmissionEnquiries({ schoolId: school.id }),
-        ]);
+    loadOverview();
+  }, [loadOverview]);
 
-        if (!isMounted) return;
-        if (webRes.website) setWebsite(webRes.website);
-        if (analRes.summary) setAnalytics(analRes.summary);
-        if (enqRes.enquiries) setRecentEnquiries(enqRes.enquiries.slice(0, 5));
-      } catch (err) {
-        console.warn("Error loading website overview:", err);
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    }
-    loadData();
-    return () => {
-      isMounted = false;
-    };
-  }, [school?.id, dateRange]);
-
-  const publicUrl = school?.subdomain ? formatSchoolWebsiteUrl(school.subdomain) : "";
+  const subdomain = data?.school?.subdomain || school?.subdomain || "";
+  const publicUrl = subdomain ? formatSchoolWebsiteUrl(subdomain) : "";
+  const previewPath = subdomain ? `/s/${subdomain}` : "";
+  const metrics = data?.metrics;
 
   const handleCopyUrl = () => {
     if (!publicUrl) return;
@@ -76,538 +70,331 @@ export default function WebsiteOverviewPage() {
     setTimeout(() => setCopiedUrl(false), 2000);
   };
 
-  const publishedPagesCount = website?.pages
-    ? website.pages.filter((p) => p.is_enabled).length
-    : 0;
+  const handlePublishChanges = async () => {
+    setIsPublishing(true);
+    setFeedback(null);
+    try {
+      await websiteApiRequest("/publish", { method: "POST" });
+      setFeedback({ type: "success", message: "Website changes published live successfully!" });
+      await loadOverview();
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err?.message || "Failed to publish website." });
+    } finally {
+      setIsPublishing(false);
+    }
+  };
 
-  const totalEnquiriesCount = recentEnquiries.length;
-  const newEnquiriesCount = recentEnquiries.filter((e) => e.status === "new").length;
+  const formatMb = (bytes?: number) => `${((bytes || 0) / (1024 * 1024)).toFixed(1)} MB`;
 
   return (
     <div className="space-y-6">
       <WebsiteHeader
         title="Website Overview"
-        description="Monitor performance, quick status, and manage your school's public website from one place."
-        website={website}
+        description="Real-time statistics, publication status, storage quota, and quick actions for your school website."
+        website={data?.website}
         actions={
-          <Link
-            to="/admin/website/editor"
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 shadow-sm transition-colors"
-          >
-            <Edit3 className="w-4 h-4" />
-            Edit Website
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePublishChanges}
+              disabled={isPublishing}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 shadow-xs disabled:opacity-60"
+            >
+              <Rocket className="w-4 h-4" />
+              {isPublishing ? "Publishing..." : "Publish Changes"}
+            </button>
+            <Link
+              to="/admin/website/editor"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 shadow-xs"
+            >
+              <Edit3 className="w-4 h-4" />
+              Edit Website
+            </Link>
+          </div>
         }
       />
 
-      {/* Hero Summary Card: Identity & Status */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
-          <div className="flex items-start sm:items-center gap-4">
-            <div className="w-16 h-16 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden">
-              {website?.logo_url ? (
-                <img
-                  src={website.logo_url}
-                  alt={website.site_name}
-                  className="w-full h-full object-contain p-1"
-                />
-              ) : (
-                <Globe className="w-8 h-8 text-slate-400" />
-              )}
-            </div>
-
-            <div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h2 className="text-xl font-bold text-slate-900">
-                  {website?.site_name || school?.name || "School Website"}
-                </h2>
-                {website?.published ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    <CheckCircle2 className="w-3 h-3" /> Live
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-                    <AlertCircle className="w-3 h-3" /> Unpublished Draft
-                  </span>
-                )}
-              </div>
-
-              {website?.tagline && (
-                <p className="text-sm text-slate-500 mt-0.5">{website.tagline}</p>
-              )}
-
-              {/* Public URL & Quick Copy */}
-              <div className="mt-2.5 flex items-center gap-2 text-sm text-slate-600">
-                <span className="font-medium text-slate-500">Public URL:</span>
-                <a
-                  href={publicUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-blue-600 hover:underline font-mono text-xs sm:text-sm flex items-center gap-1"
-                >
-                  {publicUrl}
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-                <button
-                  type="button"
-                  onClick={handleCopyUrl}
-                  className="p-1 text-slate-400 hover:text-slate-600 rounded transition-colors"
-                  title="Copy URL"
-                >
-                  {copiedUrl ? (
-                    <Check className="w-4 h-4 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Published Timestamp & Quick Controls */}
-          <div className="flex flex-col sm:flex-row md:flex-col items-start md:items-end justify-between gap-2.5 pt-4 md:pt-0 border-t md:border-t-0 border-slate-100">
-            <div className="text-xs text-slate-500">
-              <span className="text-slate-400">Last Published: </span>
-              <span className="font-medium text-slate-700">
-                {website?.last_published_at
-                  ? new Date(website.last_published_at).toLocaleDateString("en-IN", {
-                      day: "numeric",
-                      month: "short",
-                      year: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })
-                  : website?.published
-                  ? "Published"
-                  : "Not published yet"}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <Link
-                to="/admin/website/editor"
-                className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
-              >
-                Customize Content
-              </Link>
-              <Link
-                to="/admin/website/settings"
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors"
-              >
-                General Settings
-              </Link>
-            </div>
-          </div>
+      {feedback && (
+        <div
+          className={`p-3.5 rounded-xl border flex items-center justify-between text-sm ${
+            feedback.type === "success"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-rose-50 border-rose-200 text-rose-800"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {feedback.type === "success" ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-600" />
+            )}
+            {feedback.message}
+          </span>
+          <button type="button" onClick={() => setFeedback(null)} className="text-xs font-semibold underline">
+            Dismiss
+          </button>
         </div>
-      </div>
+      )}
 
-      {/* Core Metrics Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Metric 1: Total Visitors */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
-              Total Visitors
+      {/* Website Status & Domain Banner */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wide ${
+                metrics?.status === "published"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : metrics?.status === "maintenance"
+                  ? "bg-amber-100 text-amber-800"
+                  : "bg-slate-100 text-slate-700"
+              }`}
+            >
+              Status: {metrics?.status || "draft"}
             </span>
-            <span className="p-2 bg-blue-50 text-blue-600 rounded-lg">
-              <Users className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">
-              {analytics?.totalVisitors ?? 0}
-            </span>
-            <span className="text-xs text-slate-500">
-              unique sessions
-            </span>
-          </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Across {dateRange === "today" ? "today" : `last ${dateRange}`}
-          </p>
-        </div>
-
-        {/* Metric 2: Total Page Views */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
-              Page Views
-            </span>
-            <span className="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
-              <Eye className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">
-              {analytics?.totalPageViews ?? 0}
-            </span>
-            <span className="text-xs text-slate-500">hits</span>
-          </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Excludes preview traffic
-          </p>
-        </div>
-
-        {/* Metric 3: Admission Enquiries */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
-              Admissions Leads
-            </span>
-            <span className="p-2 bg-amber-50 text-amber-600 rounded-lg">
-              <MessageSquare className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">
-              {totalEnquiriesCount}
-            </span>
-            {newEnquiriesCount > 0 && (
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                {newEnquiriesCount} new
+            {metrics?.hasUnpublishedChanges && (
+              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                Unpublished Draft Changes
               </span>
             )}
+            <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 inline-flex items-center gap-1">
+              <Link2 className="w-3 h-3" />
+              Domain: {metrics?.customDomain ? `${metrics.customDomain} (${metrics.customDomainStatus})` : "Default Subdomain"}
+            </span>
           </div>
-          <Link
-            to="/admin/website/enquiries"
-            className="mt-1 text-xs text-blue-600 hover:underline flex items-center gap-1 font-medium"
-          >
-            Manage Enquiries <ArrowRight className="w-3 h-3" />
-          </Link>
+
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Globe className="w-4 h-4 text-blue-600" />
+            <code className="font-mono text-xs sm:text-sm bg-slate-100 px-2.5 py-1 rounded text-slate-800">
+              {publicUrl || "Subdomain configured on setup"}
+            </code>
+            <button
+              type="button"
+              onClick={handleCopyUrl}
+              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+              title="Copy URL"
+            >
+              {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+          </div>
         </div>
 
-        {/* Metric 4: Published Pages */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
-              Active Pages
-            </span>
-            <span className="p-2 bg-emerald-50 text-emerald-600 rounded-lg">
-              <FileText className="w-4 h-4" />
-            </span>
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+          <div className="text-xs text-slate-500">
+            <div>Last Published</div>
+            <div className="font-semibold text-slate-800">
+              {metrics?.lastPublishedAt
+                ? new Date(metrics.lastPublishedAt).toLocaleString("en-IN")
+                : "Not published yet"}
+            </div>
           </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">
-              {publishedPagesCount}
-            </span>
-            <span className="text-xs text-slate-500">of {website?.pages?.length || 5}</span>
-          </div>
-          <Link
-            to="/admin/website/pages"
-            className="mt-1 text-xs text-blue-600 hover:underline flex items-center gap-1 font-medium"
-          >
-            Configure Navigation <ArrowRight className="w-3 h-3" />
-          </Link>
-        </div>
-      </div>
-
-      {/* Analytics Summary & Date Filter */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-blue-600" />
-              Website Traffic & Visitor Trends
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Real telemetry collected directly from public site visits.
-            </p>
-          </div>
-
-          {/* Date Range Selector */}
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
-            {(["today", "7d", "30d", "90d"] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setDateRange(r)}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                  dateRange === r
-                    ? "bg-white text-slate-900 shadow-sm font-semibold"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+          {previewPath && (
+            <div className="flex items-center gap-2">
+              <a
+                href={previewPath}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50"
               >
-                {r === "today"
-                  ? "Today"
-                  : r === "7d"
-                  ? "7 Days"
-                  : r === "30d"
-                  ? "30 Days"
-                  : "90 Days"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Analytics Content / Empty State */}
-        {analytics?.hasData ? (
-          <div className="space-y-6 pt-2">
-            {/* Daily Trend Visual */}
-            <div>
-              <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">
-                Daily Activity Breakdown
-              </h4>
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5">
-                {analytics.trafficTrends.map((trend) => (
-                  <div
-                    key={trend.date}
-                    className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-center"
-                  >
-                    <div className="text-xs text-slate-500 font-medium">
-                      {new Date(trend.date).toLocaleDateString("en-IN", {
-                        weekday: "short",
-                        day: "numeric",
-                      })}
-                    </div>
-                    <div className="text-lg font-bold text-slate-900 mt-1">
-                      {trend.pageViews}
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      {trend.visitors} unique
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Top Visited Pages */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-2">
-              <div className="border border-slate-200 rounded-lg p-4 bg-slate-50/50">
-                <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider mb-3 flex items-center justify-between">
-                  <span>Most Visited Pages</span>
-                  <span className="text-[11px] font-normal text-slate-500">
-                    {analytics.viewsByPage.length} pages
-                  </span>
-                </h4>
-                <div className="space-y-2">
-                  {analytics.viewsByPage.slice(0, 5).map((page) => (
-                    <div
-                      key={page.path}
-                      className="flex items-center justify-between text-sm py-1.5 px-2.5 bg-white rounded border border-slate-200"
-                    >
-                      <span className="font-mono text-xs text-slate-700 truncate max-w-[200px]">
-                        {page.path}
-                      </span>
-                      <span className="font-semibold text-slate-900 text-xs">
-                        {page.views} views
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Device Breakdown */}
-              <div className="border border-slate-200 rounded-lg p-4 bg-slate-50/50">
-                <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider mb-3">
-                  Visitor Device Category
-                </h4>
-                <div className="space-y-3">
-                  {analytics.deviceBreakdown.map((item) => (
-                    <div key={item.device} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="capitalize font-medium text-slate-700">
-                          {item.device}
-                        </span>
-                        <span className="text-slate-500">
-                          {item.count} views ({item.percentage}%)
-                        </span>
-                      </div>
-                      <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
-                        <div
-                          className="bg-blue-600 h-full rounded-full"
-                          style={{ width: `${item.percentage}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="text-center py-10 px-4 bg-slate-50 border border-dashed border-slate-200 rounded-xl">
-            <Globe className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-            <h4 className="text-sm font-semibold text-slate-700">
-              No Visitor Activity Recorded Yet
-            </h4>
-            <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-              Traffic telemetry starts collecting automatically when prospective parents
-              and visitors view your live school website. Internal admin previews are excluded.
-            </p>
-            {publicUrl && (
+                <Eye className="w-3.5 h-3.5" />
+                Preview Website
+              </a>
               <a
                 href={publicUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 mt-3 text-xs font-medium text-blue-600 hover:underline"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800"
               >
-                Visit Public Website <ExternalLink className="w-3.5 h-3.5" />
+                <ExternalLink className="w-3.5 h-3.5" />
+                Visit Live Website
               </a>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Two-Column Grid: Recent Enquiries & Quick Management Shortcuts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Recent Admission Enquiries */}
-        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-amber-600" />
-                Recent Admission Enquiries
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Prospective student enquiries submitted via your public portal.
-              </p>
-            </div>
-            <Link
-              to="/admin/website/enquiries"
-              className="text-xs font-medium text-blue-600 hover:underline flex items-center gap-1"
-            >
-              View All <ArrowRight className="w-3 h-3" />
-            </Link>
-          </div>
-
-          {recentEnquiries.length > 0 ? (
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-              {recentEnquiries.map((enq) => (
-                <div
-                  key={enq.id}
-                  className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50/70 transition-colors"
-                >
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-sm text-slate-900">
-                        {enq.student_name ? `${enq.student_name} (${enq.parent_name})` : enq.parent_name}
-                      </span>
-                      <span className="px-2 py-0.5 text-[11px] font-medium rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                        Class {enq.class_grade}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 text-[11px] font-semibold rounded-full capitalize ${
-                          enq.status === "new"
-                            ? "bg-amber-50 text-amber-700 border border-amber-200"
-                            : enq.status === "contacted"
-                            ? "bg-blue-50 text-blue-700 border border-blue-200"
-                            : enq.status === "converted"
-                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            : "bg-slate-100 text-slate-700"
-                        }`}
-                      >
-                        {enq.status}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-500 mt-1 flex items-center gap-3">
-                      <span>{enq.phone}</span>
-                      {enq.email && <span>{enq.email}</span>}
-                      <span>
-                        {new Date(enq.created_at).toLocaleDateString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                        })}
-                      </span>
-                    </div>
-                  </div>
-
-                  <Link
-                    to="/admin/website/enquiries"
-                    className="self-start sm:self-center px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50"
-                  >
-                    View Details
-                  </Link>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-center py-8 bg-slate-50 border border-dashed border-slate-200 rounded-lg">
-              <MessageSquare className="w-8 h-8 text-slate-300 mx-auto mb-1" />
-              <p className="text-xs text-slate-500">No admission enquiries submitted yet.</p>
             </div>
           )}
         </div>
+      </div>
 
-        {/* Right 1 Col: Quick Management Actions */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-          <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-purple-600" />
-            Quick Shortcuts
-          </h3>
-          <p className="text-xs text-slate-500">
-            Frequently used modules to keep your school website fresh and engaging.
+      {/* Period Filter */}
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <h2 className="text-base font-bold text-slate-900">Website Performance & Inventory</h2>
+        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+          {[
+            { id: "today", label: "Today" },
+            { id: "7d", label: "7 Days" },
+            { id: "30d", label: "30 Days" },
+            { id: "90d", label: "90 Days" },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setPeriod(opt.id as any)}
+              className={`px-3 py-1 text-xs font-semibold rounded-md ${
+                period === opt.id ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 6 Authentic Metric Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase text-slate-500">Website Visitors</span>
+            <Users className="w-4 h-4 text-blue-600" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900">
+            {isLoading ? "—" : metrics?.totalVisitors ?? 0}
+          </div>
+          <p className="text-xs text-slate-500 mt-1">Unique non-preview visitor sessions</p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase text-slate-500">Page Views</span>
+            <Eye className="w-4 h-4 text-indigo-600" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900">
+            {isLoading ? "—" : metrics?.totalPageViews ?? 0}
+          </div>
+          <p className="text-xs text-slate-500 mt-1">Verified public hits in selected period</p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase text-slate-500">Pages (Published / Draft)</span>
+            <FileText className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900">
+            {isLoading ? "—" : `${metrics?.publishedPagesCount ?? 0} / ${metrics?.draftPagesCount ?? 0}`}
+          </div>
+          <p className="text-xs text-slate-500 mt-1">Total {metrics?.totalPagesCount ?? 0} website pages</p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase text-slate-500">Admission Enquiries</span>
+            <MessageSquare className="w-4 h-4 text-amber-600" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900">
+            {isLoading ? "—" : metrics?.totalEnquiries ?? 0}
+          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            {metrics?.newEnquiriesCount ?? 0} awaiting initial response
           </p>
+        </div>
 
-          <div className="space-y-2.5 pt-1">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase text-slate-500">Published Notices</span>
+            <Bell className="w-4 h-4 text-rose-600" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900">
+            {isLoading ? "—" : metrics?.publishedNoticesCount ?? 0}
+          </div>
+          <p className="text-xs text-slate-500 mt-1">Active scheduled & non-expired notices</p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase text-slate-500">Media Storage Usage</span>
+            <HardDrive className="w-4 h-4 text-slate-600" />
+          </div>
+          <div className="mt-2 text-lg font-bold text-slate-900">
+            {isLoading
+              ? "—"
+              : `${formatMb(metrics?.storageQuota.usedBytes)} / ${formatMb(metrics?.storageQuota.limitBytes)}`}
+          </div>
+          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
+            <div
+              className="h-full bg-blue-600 rounded-full transition-all"
+              style={{ width: `${metrics?.storageQuota.percentUsed ?? 0}%` }}
+            />
+          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            {metrics?.mediaCount ?? 0} files • {metrics?.storageQuota.planName || "Basic"} quota
+          </p>
+        </div>
+      </div>
+
+      {/* Quick Actions Grid + Recent Enquiries */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+          <h3 className="text-sm font-bold text-slate-900">Quick Actions</h3>
+          <div className="grid grid-cols-2 gap-3">
             <Link
               to="/admin/website/editor"
-              className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/40 transition-colors group"
+              className="p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-sm font-semibold text-slate-800 flex items-center gap-2"
             >
-              <div className="p-2 bg-blue-50 text-blue-600 rounded-lg group-hover:bg-blue-600 group-hover:text-white transition-colors">
-                <Edit3 className="w-4 h-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-slate-900">Website Editor</div>
-                <div className="text-xs text-slate-500">Edit homepage sections & principal message</div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600" />
+              <Edit3 className="w-4 h-4 text-blue-600" />
+              Edit Website
             </Link>
-
+            <Link
+              to="/admin/website/pages"
+              className="p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-sm font-semibold text-slate-800 flex items-center gap-2"
+            >
+              <Plus className="w-4 h-4 text-emerald-600" />
+              Create New Page
+            </Link>
             <Link
               to="/admin/website/news"
-              className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/40 transition-colors group"
+              className="p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-sm font-semibold text-slate-800 flex items-center gap-2"
             >
-              <div className="p-2 bg-amber-50 text-amber-600 rounded-lg group-hover:bg-amber-600 group-hover:text-white transition-colors">
-                <Plus className="w-4 h-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-slate-900">Post Announcement</div>
-                <div className="text-xs text-slate-500">Publish news, notices, or upcoming events</div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600" />
+              <Calendar className="w-4 h-4 text-amber-600" />
+              Add Notice
             </Link>
-
-            <Link
-              to="/admin/website/themes"
-              className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/40 transition-colors group"
-            >
-              <div className="p-2 bg-emerald-50 text-emerald-600 rounded-lg group-hover:bg-emerald-600 group-hover:text-white transition-colors">
-                <Palette className="w-4 h-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-slate-900">Themes & Design</div>
-                <div className="text-xs text-slate-500">Customize brand colors and header layouts</div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600" />
-            </Link>
-
             <Link
               to="/admin/website/media"
-              className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/40 transition-colors group"
+              className="p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-sm font-semibold text-slate-800 flex items-center gap-2"
             >
-              <div className="p-2 bg-purple-50 text-purple-600 rounded-lg group-hover:bg-purple-600 group-hover:text-white transition-colors">
-                <ImageIcon className="w-4 h-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-slate-900">Media Library</div>
-                <div className="text-xs text-slate-500">Upload campus photos, badges, and banners</div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600" />
+              <ImageIcon className="w-4 h-4 text-indigo-600" />
+              Upload Media
             </Link>
-
             <Link
-              to="/admin/website/domain"
-              className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/40 transition-colors group"
+              to="/admin/website/enquiries"
+              className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-sm font-semibold text-slate-800 flex items-center justify-between"
             >
-              <div className="p-2 bg-slate-100 text-slate-600 rounded-lg group-hover:bg-slate-700 group-hover:text-white transition-colors">
-                <Globe className="w-4 h-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-slate-900">Domain & URL</div>
-                <div className="text-xs text-slate-500">Manage subdomain and custom domain settings</div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600" />
+              <span className="flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-rose-600" />
+                View Admission Enquiries
+              </span>
+              <span className="px-2 py-0.5 text-xs rounded-full bg-amber-100 text-amber-800">
+                {metrics?.newEnquiriesCount ?? 0} New
+              </span>
             </Link>
           </div>
+        </div>
+
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">Recent Admission Enquiries</h3>
+            <Link to="/admin/website/enquiries" className="text-xs font-semibold text-blue-600 hover:underline">
+              View All
+            </Link>
+          </div>
+          {!data?.recentEnquiries?.length ? (
+            <div className="py-8 text-center text-sm text-slate-500">
+              No admission enquiries received yet.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {data.recentEnquiries.map((enq) => (
+                <div key={enq.id} className="py-3 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900">
+                      {enq.parent_name} {enq.student_name ? `• Student: ${enq.student_name}` : ""}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {enq.class_grade} • {enq.phone}
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full capitalize bg-slate-100 text-slate-700">
+                    {enq.status.replace(/_/g, " ")}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

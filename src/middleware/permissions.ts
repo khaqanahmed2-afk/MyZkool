@@ -7,8 +7,9 @@ import type { Request, Response, NextFunction } from 'express';
 import {
   ROLE_DEFAULT_PERMISSIONS,
   hasPermission,
+  normalizePermissionRole,
 } from '../../packages/shared/src/permissions';
-import type { PermissionKey, UserRole } from '../../packages/shared/src/types';
+import type { PermissionKey } from '../../packages/shared/src/types';
 
 /**
  * Resolves effective permissions for a request from role + extra permissions
@@ -18,7 +19,8 @@ export function getRequestPermissions(req: Request): string[] {
     return (req as any).userPermissions;
   }
 
-  const role = ((req as any).userRole || (req as any).user?.role) as UserRole | undefined;
+  const rawRole = ((req as any).userRole || (req as any).user?.role) as string | undefined;
+  const role = normalizePermissionRole(rawRole);
   if (!role) {
     return [];
   }
@@ -40,7 +42,8 @@ export function getRequestPermissions(req: Request): string[] {
 export function requirePermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const role = ((req as any).userRole || (req as any).user?.role) as UserRole | undefined;
+      const rawRole = ((req as any).userRole || (req as any).user?.role) as string | undefined;
+      const role = normalizePermissionRole(rawRole);
       const extra = ((req as any).user?.extra_permissions as string[]) || [];
 
       // Owner always has all permissions
@@ -78,7 +81,7 @@ export function requirePermission(permission: string) {
 export function requireAnyPermission(permissions: string[]) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const role = ((req as any).userRole || (req as any).user?.role) as UserRole | undefined;
+      const role = normalizePermissionRole((req as any).userRole || (req as any).user?.role);
       if (role === 'owner') {
         return next();
       }
@@ -111,7 +114,7 @@ export function requireAnyPermission(permissions: string[]) {
 export function requireAllPermissions(permissions: string[]) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const role = ((req as any).userRole || (req as any).user?.role) as UserRole | undefined;
+      const role = normalizePermissionRole((req as any).userRole || (req as any).user?.role);
       if (role === 'owner') {
         return next();
       }

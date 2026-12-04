@@ -1,46 +1,26 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { ArrowLeft, User } from "lucide-react";
-import { useAuth } from "../../../context/AuthContext";
+import { ArrowLeft } from "lucide-react";
 import StudentLedgerTab from "../../../components/admin/fees/StudentLedgerTab";
-import { getStudentProfile } from "../../../services/studentService";
 
 export default function StudentLedgerPage() {
   const { id } = useParams<{ id: string }>();
-  const { schoolId } = useAuth();
   const navigate = useNavigate();
-  const [studentName, setStudentName] = useState("");
-
-  useEffect(() => {
-    if (!id || !schoolId) return;
-    getStudentProfile(id, schoolId).then(res => {
-      const p = res?.profile;
-      if (p) setStudentName(`${p.first_name} ${p.last_name}`.trim());
-    }).catch(() => {});
-
-  }, [id, schoolId]);
 
   if (!id) return null;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      <div className="flex items-center gap-3">
-        <button aria-label="Go back"
-          type="button"
-          onClick={() => navigate(-1)}
-          className="p-2 rounded-xl border border-[#E6EAF3] bg-white hover:bg-slate-50 transition-colors text-slate-600"
-        >
-          <ArrowLeft className="w-4 h-4" />
-        </button>
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 font-display">Student Fee Ledger</h1>
-          <p className="text-xs text-slate-500">{studentName || "Student Ledger"}</p>
-        </div>
-      </div>
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
+      <button
+        type="button"
+        onClick={() => navigate(-1)}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E6EAF3] bg-white hover:bg-slate-50 transition-colors text-xs font-medium text-slate-600 cursor-pointer"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" />
+        <span>Back</span>
+      </button>
 
-      <div>
-        <StudentLedgerTab studentId={id} studentName={studentName} />
-      </div>
+      <StudentLedgerTab studentId={id} mode="page" showHeader={true} />
     </div>
   );
 }

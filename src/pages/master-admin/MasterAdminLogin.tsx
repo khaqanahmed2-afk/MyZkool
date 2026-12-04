@@ -123,7 +123,7 @@ export default function MasterAdminLogin() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@myzkool.com"
+                  placeholder="admin@myzkool.in"
                   required
                   className="block w-full pl-10 pr-4 py-2.5 bg-[#1F2937]/80 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
                 />

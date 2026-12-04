@@ -1076,9 +1076,9 @@ export default function FeeStructuresPage() {
           ...savedStruct,
           classNameDisplay: classes.find((c) => c.id === step1ClassId)?.name || "Class",
           sectionDisplay: step1SectionId ? "Section" : "All Sections",
-          annualFeeTotalRupees: previewCalculation?.class_base_annual_fee_rupees || 0,
+          annualFeeTotalRupees: previewCalculation?.class_base_annual_rupees || 0,
           installmentsDisplay: billingCycle,
-          studentCount: previewCalculation?.total_enrolled_students_count || 0,
+          studentCount: previewCalculation?.total_enrolled_students || 0,
           transportCount: previewCalculation?.transport_riders_count || 0,
         };
         handleOpenAssignModal(enriched as DisplayFeeStructure);
@@ -2466,7 +2466,9 @@ export default function FeeStructuresPage() {
                               <div className="flex items-center gap-1">
                                 <span>{comp.applicableTo}</span>
                                 {comp.isSystemManaged && (
-                                  <Info className="w-3.5 h-3.5 text-blue-500" title="Only students with valid transport assignment are charged" />
+                                  <span title="Only students with valid transport assignment are charged" className="inline-flex">
+                                    <Info className="w-3.5 h-3.5 text-blue-500" />
+                                  </span>
                                 )}
                               </div>
                             </td>

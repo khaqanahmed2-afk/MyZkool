@@ -249,7 +249,7 @@ export async function fetchEnrichedStudentIdCards(
   const origin =
     typeof window !== "undefined" && window.location?.origin
       ? window.location.origin
-      : "https://myzkool.com";
+      : "https://myzkool.in";
 
   let students: any[] = [];
   let enrollments: any[] = [];

@@ -113,9 +113,22 @@ async function runTestSuite() {
     { id: "7905198e-85a3-4736-9b92-2edd4726fdab", name: "Class 12" },
   ];
 
-  const sections = [
-    { id: "sec-a", name: "A", class_id: "6864c289-cf57-41bc-b6c4-5932f7b7cbcf" },
-  ];
+  const sections = classes.map((c) => ({
+    id: `sec-${c.id}`,
+    name: "A",
+    class_id: c.id,
+  }));
+
+  const studentEnrollments = students.map((st: any) => ({
+    id: `enr-${st.id}`,
+    school_id: schoolId,
+    student_id: st.id,
+    academic_year_id: academicYearId,
+    class_id: st.admission_class_id || classes[0].id,
+    section_id: `sec-${st.admission_class_id || classes[0].id}`,
+    status: "active",
+  }));
+  localStorage.setItem(`myzkool_student_enrollments_${schoolId}`, JSON.stringify(studentEnrollments));
 
   const feeHeads = [
     { id: "6ff3b20c-5cf2-4f74-a2d2-7721455a192a", name: "Transport Fee", code: "transport_fee" },

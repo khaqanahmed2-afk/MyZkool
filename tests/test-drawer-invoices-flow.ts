@@ -121,7 +121,7 @@ async function runTests() {
       academic_year_id: yearId,
       fee_head_id: "head_tuition",
       term_id: "term_q1",
-      due_date: "2026-11-15",
+      due_date: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
       gross_paise: 250000,
       concession_paise: 0,
       net_paise: 250000, // ₹2,500

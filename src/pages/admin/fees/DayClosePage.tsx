@@ -20,6 +20,7 @@ import { useAuth } from "../../../context/AuthContext";
 import {
   getDaySummary, closeDay, reopenDay, calculateDenominationTotal
 } from "../../../services/dayCloseService";
+import { getTodayIST } from "../../../services/feeCalculationService";
 import { FeeNavHeader } from "../../../components/admin/fees/FeeNavHeader";
 import type { DaySummary } from "../../../services/dayCloseService";
 import type { DenominationCount } from "../../../types/feeOperations";
@@ -32,8 +33,10 @@ export default function DayClosePage() {
   const { schoolId, user, role } = useAuth();
   const navigate = useNavigate();
 
-  const [dateStr, setDateStr] = useState(() => new Date().toISOString().split("T")[0]);
-  const loadingRef = useRef(true);
+  const [dateStr, setDateStr] = useState(() => getTodayIST());
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [summary, setSummary] = useState<DaySummary | null>(null);
 
   // Denominations
@@ -59,7 +62,8 @@ export default function DayClosePage() {
 
   const loadSummary = useCallback(async () => {
     if (!schoolId) return;
-    loadingRef.current = true;
+    setLoading(true);
+    setLoadError(null);
     try {
       const data = await getDaySummary(schoolId, dateStr);
       setSummary(data);
@@ -69,8 +73,10 @@ export default function DayClosePage() {
       } else {
         setCountedPaise(0);
       }
+    } catch (err: any) {
+      setLoadError(err?.message || "Failed to load day close summary.");
     } finally {
-      loadingRef.current = false;
+      setLoading(false);
     }
   }, [schoolId, dateStr]);
 
@@ -89,15 +95,22 @@ export default function DayClosePage() {
 
   const handleCloseDay = async () => {
     if (!schoolId) return;
+    setActionError(null);
     setActionLoading(true);
     try {
-      await closeDay(schoolId, {
+      const res = await closeDay(schoolId, {
         business_date: dateStr,
         denominations,
         counted_cash_paise: countedPaise,
         notes: closingNotes,
       }, user?.id);
-      await loadSummary();
+      if (res && res.success === false) {
+        setActionError(res.error || "Failed to close business day.");
+      } else {
+        await loadSummary();
+      }
+    } catch (err: any) {
+      setActionError(err?.message || "Failed to close business day.");
     } finally {
       setActionLoading(false);
     }
@@ -148,6 +161,28 @@ export default function DayClosePage() {
           </div>
         }
       />
+
+      {/* Load / Action error banners */}
+      {loadError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-center justify-between text-xs text-rose-800">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadSummary}
+            className="px-3 py-1 rounded-lg bg-white border border-rose-200 font-semibold hover:bg-rose-100 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {actionError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3 text-xs text-rose-800 font-medium">
+          {actionError}
+        </div>
+      )}
 
       {/* Lock status banner */}
       {summary?.is_closed ? (

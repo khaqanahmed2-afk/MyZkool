@@ -9,8 +9,19 @@ import { GoogleGenAI, Modality } from "@google/genai";
 import dotenv from "dotenv";
 import { transportRouter } from "./src/routes/transportRoutes";
 import attendanceRouter from "./src/routes/attendanceRoutes";
+import { academicsRouter } from "./src/routes/academicsRoutes";
+import { examinationsRouter } from "./src/routes/examinationsRoutes";
+import { previousBalanceRouter } from "./src/routes/previousBalanceRoutes";
 import { razorpayRouter } from "./src/routes/razorpayRoutes";
 import { deletionRouter } from "./src/routes/deletionRoutes";
+import { websiteRouter } from "./src/routes/websiteRoutes";
+import { publicWebsiteRouter } from "./src/routes/publicWebsiteRoutes";
+import { getSubdomainFromHost } from "./src/utils/subdomain";
+import {
+  resolvePublishedPublicWebsite,
+  buildWebsiteSitemapXml,
+  buildWebsiteRobotsTxt,
+} from "./src/services/websiteBackendService";
 import { masterAdminAuthRouter } from "./src/routes/api/masterAdminAuthRoutes";
 import { masterAdminDashboardRouter } from "./src/routes/api/masterAdminDashboardRoutes";
 import { masterAdminSchoolRouter } from "./src/routes/api/masterAdminSchoolRoutes";
@@ -36,6 +47,11 @@ app.use(express.json({ limit: "25mb" }));
 app.use(razorpayRouter);
 app.use("/api/transport", transportRouter);
 app.use("/api/attendance", attendanceRouter);
+app.use("/api/academics", academicsRouter);
+app.use("/api/examinations", examinationsRouter);
+app.use("/api/fees/previous-balance", previousBalanceRouter);
+app.use("/api/website", websiteRouter);
+app.use("/api/public/website", publicWebsiteRouter);
 app.use("/api/deletion", deletionRouter);
 app.use("/api/master-admin/auth", masterAdminAuthRouter);
 app.use("/api/master-admin/dashboard", masterAdminDashboardRouter);
@@ -325,6 +341,60 @@ app.post("/api/analyze-image", async (req: Request, res: Response) => {
   }
 });
 
+// Host-aware dynamic sitemap.xml & robots.txt for public school websites
+app.get("/sitemap.xml", async (req: Request, res: Response, next) => {
+  const host = String(req.headers.host || "").split(":")[0];
+  const hostSub = getSubdomainFromHost(host);
+  const isCustomHost =
+    Boolean(host) &&
+    !host.includes("localhost") &&
+    !host.includes("127.0.0.1") &&
+    !host.includes("myzkool") &&
+    !host.endsWith(".vercel.app");
+
+  if (!hostSub && !isCustomHost) return next();
+
+  try {
+    const resolved = await resolvePublishedPublicWebsite({ subdomain: hostSub, host });
+    const proto = req.headers["x-forwarded-proto"] || "https";
+    const xml = buildWebsiteSitemapXml({
+      baseUrl: `${proto}://${host}`,
+      allowIndexing: Boolean(resolved.published && resolved.website?.allow_indexing !== false),
+      pages: resolved.pages || [],
+    });
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    return res.send(xml);
+  } catch {
+    return next();
+  }
+});
+
+app.get("/robots.txt", async (req: Request, res: Response, next) => {
+  const host = String(req.headers.host || "").split(":")[0];
+  const hostSub = getSubdomainFromHost(host);
+  const isCustomHost =
+    Boolean(host) &&
+    !host.includes("localhost") &&
+    !host.includes("127.0.0.1") &&
+    !host.includes("myzkool") &&
+    !host.endsWith(".vercel.app");
+
+  if (!hostSub && !isCustomHost) return next();
+
+  try {
+    const resolved = await resolvePublishedPublicWebsite({ subdomain: hostSub, host });
+    const proto = req.headers["x-forwarded-proto"] || "https";
+    const txt = buildWebsiteRobotsTxt({
+      baseUrl: `${proto}://${host}`,
+      allowIndexing: Boolean(resolved.published && resolved.website?.allow_indexing !== false),
+    });
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    return res.send(txt);
+  } catch {
+    return next();
+  }
+});
+
 // Catch-all 404 for unmatched API routes
 app.all("/api/*", (_req: Request, res: Response) => {
   res.status(404).json({ error: "API endpoint not found." });
@@ -453,9 +523,86 @@ async function startServer() {
       next();
     });
 
-    app.get("*", (_req: Request, res: Response) => {
+    app.get("*", async (_req: Request, res: Response) => {
       const indexPath = path.join(distPath, "index.html");
-      const raw = fs.readFileSync(indexPath);
+      let rawHtml = fs.readFileSync(indexPath, "utf8");
+
+      // Inject per-school SEO meta tags & JSON-LD when serving a live school portal
+      const host = String(_req.headers.host || "").split(":")[0];
+      const hostSub = getSubdomainFromHost(host);
+      const pathMatch = _req.path.match(/^\/(?:s|school)\/([a-z0-9-]+)/i);
+      const targetSub = hostSub || pathMatch?.[1] || null;
+      const isCustomHost =
+        Boolean(host) &&
+        !host.includes("localhost") &&
+        !host.includes("127.0.0.1") &&
+        !host.includes("myzkool") &&
+        !host.endsWith(".vercel.app");
+
+      if (targetSub || isCustomHost) {
+        try {
+          const resolved = await resolvePublishedPublicWebsite({ subdomain: targetSub, host });
+          if (resolved.published && resolved.website) {
+            const w = resolved.website;
+            const esc = (v: string) =>
+              String(v || "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+            const pageSlug = (_req.path || "/").replace(/^\/(?:s|school)\/[^/]+/i, "").replace(/^\/+/, "") || "home";
+            const matchedPage = (resolved.pages || []).find((p: any) => p.slug === pageSlug);
+            const title = esc(matchedPage?.seo_title || w.seo_title || `${w.site_name} — Official School Website`);
+            const description = esc(matchedPage?.seo_description || w.seo_description || w.tagline || w.about_text || w.site_name);
+            const ogImg = esc(w.og_image_url || w.logo_url || "");
+            const robots = w.allow_indexing === false || matchedPage?.allow_indexing === false ? "noindex, nofollow" : "index, follow";
+            const canonical = esc(matchedPage?.canonical_url || `https://${host}${_req.path}`);
+            const jsonLd = JSON.stringify({
+              "@context": "https://schema.org",
+              "@type": "EducationalOrganization",
+              name: w.site_name,
+              description,
+              url: canonical,
+              logo: w.logo_url || undefined,
+              email: w.contact_email || undefined,
+              telephone: w.contact_phone || undefined,
+              address: w.address
+                ? {
+                    "@type": "PostalAddress",
+                    streetAddress: w.address,
+                    addressLocality: w.city || undefined,
+                    addressRegion: w.state || undefined,
+                    postalCode: w.postal_code || undefined,
+                    addressCountry: "IN",
+                  }
+                : undefined,
+            }).replace(/</g, "\\u003c");
+
+            const headInjection = [
+              `<title>${title}</title>`,
+              `<meta name="description" content="${description}" />`,
+              `<meta name="robots" content="${robots}" />`,
+              `<link rel="canonical" href="${canonical}" />`,
+              `<meta property="og:title" content="${title}" />`,
+              `<meta property="og:description" content="${description}" />`,
+              `<meta property="og:type" content="website" />`,
+              ogImg ? `<meta property="og:image" content="${ogImg}" />` : "",
+              w.favicon_url ? `<link rel="icon" href="${esc(w.favicon_url)}" />` : "",
+              `<script type="application/ld+json">${jsonLd}</script>`,
+            ]
+              .filter(Boolean)
+              .join("\n    ");
+
+            rawHtml = rawHtml
+              .replace(/<title>[\s\S]*?<\/title>/i, "")
+              .replace("</head>", `    ${headInjection}\n  </head>`);
+          }
+        } catch {
+          // Serve standard SPA HTML cleanly if lookup fails
+        }
+      }
+
+      const raw = Buffer.from(rawHtml, "utf8");
       const accept = String(_req.headers["accept-encoding"] || "");
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.setHeader("Cache-Control", "no-cache");

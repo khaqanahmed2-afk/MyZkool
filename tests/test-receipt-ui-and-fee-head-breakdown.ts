@@ -141,50 +141,44 @@ async function runTests() {
   // Check total reconciliation
   assert(htmlScenario.includes("₹10,700.00"), "Contains reconciled total invoice amount ₹10,700.00");
   assert(htmlScenario.includes("₹10,000.00"), "Contains reconciled paid amount ₹10,000.00");
-  assert(htmlScenario.includes("Line Items Breakdown"), "Contains section title Line Items Breakdown");
+  assert(htmlScenario.includes("receipt-table"), "Contains Fee Allocation table");
   console.log("  ✓ All 7 fee heads, ₹10,700 invoice, ₹10,000 paid, and ₹700 balance reconciled perfectly.");
 
-  // ─── TEST 2: UI Redesign Elements (Phase 1) ───
-  console.log("\n[Test 2] Phase 1 UI Layout Requirements");
-  assert(htmlScenario.includes("school-letterhead"), "Contains school-letterhead block");
-  assert(htmlScenario.includes("border-bottom: 1.5px solid #E2E8F0") || htmlScenario.includes("border-bottom:"), "Contains subtle divider below header");
+  // ─── TEST 2: UI Redesign Elements (Current A4 Layout) ───
+  console.log("\n[Test 2] A4 Receipt UI Layout Requirements");
+  assert(htmlScenario.includes("receipt-header-row"), "Contains receipt-header-row block");
+  assert(htmlScenario.includes("header-divider"), "Contains header divider below header");
   assert(htmlScenario.includes("Delhi Public Global School"), "Contains school name");
-  assert(htmlScenario.includes("CBSE / AFF-2026-19283"), "Contains affiliation number");
-  assert(htmlScenario.toLowerCase().includes("official fee receipt"), "Contains Official Fee Receipt banner");
+  assert(htmlScenario.includes("FEE PAYMENT RECEIPT"), "Contains Fee Payment Receipt banner");
 
   // Non-contradictory status badge & copy tag
-  assert(htmlScenario.includes("PARTIAL"), "Displays PARTIAL payment status badge for remaining balance > 0");
-  assert(htmlScenario.includes("STUDENT COPY"), "Displays STUDENT COPY on first print");
+  assert(htmlScenario.includes('data-status="PARTIAL"'), "Records PARTIAL payment status for remaining balance > 0");
   assert(!htmlScenario.includes("DUPLICATE COPY"), "Does not show contradictory DUPLICATE COPY on first print");
 
   // Balanced 2-column details
-  assert(htmlScenario.includes("details-card"), "Contains details-card grid");
-  assert(htmlScenario.includes("Receipt Number:"), "Left column contains Receipt Number");
-  assert(htmlScenario.includes("Receipt Date:"), "Left column contains Receipt Date");
-  assert(htmlScenario.includes("Academic Year:"), "Left column contains Academic Year");
-  assert(htmlScenario.includes("Payment Method:"), "Left column contains Payment Method");
-  assert(htmlScenario.includes("Student Name:"), "Right column contains Student Name");
-  assert(htmlScenario.includes("Admission Number:"), "Right column contains Admission Number");
-  assert(htmlScenario.includes("Class &amp; Section:") || htmlScenario.includes("Class & Section:"), "Right column contains Class & Section");
-  assert(htmlScenario.includes("Parent / Guardian:"), "Right column contains Parent / Guardian");
+  assert(htmlScenario.includes("meta-section"), "Contains meta-section 2-column grid");
+  assert(htmlScenario.includes("Receipt No."), "Contains Receipt No.");
+  assert(htmlScenario.includes("Payment Date"), "Contains Payment Date");
+  assert(htmlScenario.includes("Applicable Month"), "Contains Applicable Month");
+  assert(htmlScenario.includes("Payment Method"), "Contains Payment Method");
+  assert(htmlScenario.includes("Student Name"), "Contains Student Name");
+  assert(htmlScenario.includes("Admission No."), "Contains Admission No.");
+  assert(htmlScenario.includes("Class & Section"), "Contains Class & Section");
+  assert(htmlScenario.includes("Parent / Guardian"), "Contains Parent / Guardian");
 
-  // 3 Summary Cards
-  assert(htmlScenario.includes("summary-cards-grid"), "Contains summary-cards-grid");
-  assert(htmlScenario.includes("Previous Dues"), "Contains Previous Dues card");
-  assert(htmlScenario.includes("Amount Paid"), "Contains Amount Paid card");
-  assert(htmlScenario.includes("Remaining Balance"), "Contains Remaining Balance card");
+  // Summary Cards
+  assert(htmlScenario.includes("summary-cards-row"), "Contains summary-cards-row");
+  assert(htmlScenario.includes("AMOUNT PAID"), "Contains AMOUNT PAID card");
+  assert(htmlScenario.includes("REMAINING BALANCE"), "Contains REMAINING BALANCE card");
 
-  // Signatures & School Seal
-  assert(htmlScenario.includes("footer-signatures"), "Contains footer-signatures block");
-  assert(htmlScenario.includes("Cashier Signature"), "Contains Cashier Signature line");
-  assert(htmlScenario.includes("Official School Seal"), "Contains Official School Seal");
-  assert(htmlScenario.includes("Authorized Signatory"), "Contains Authorized Signatory block");
+  // Signatures
+  assert(htmlScenario.includes("signatures-wrapper"), "Contains signatures-wrapper block");
+  assert(htmlScenario.includes("Collected By / Cashier"), "Contains Collected By / Cashier signature line");
   assert(htmlScenario.includes("Dr. Alok Verma"), "Contains Signatory Name");
-  assert(htmlScenario.includes("Head of Accounts"), "Contains Signatory Designation");
 
   // Zero QR Code
   assert(!htmlScenario.toLowerCase().includes("qr-code") && !htmlScenario.toLowerCase().includes("qrcode"), "Confirmed ZERO QR Code in receipt");
-  console.log("  ✓ Phase 1 UI redesign requirements verified successfully.");
+  console.log("  ✓ A4 receipt UI layout requirements verified successfully.");
 
   // ─── TEST 3: Duplicate Copy & Cancelled Status ───
   console.log("\n[Test 3] Duplicate Copy and Cancelled Watermark");
@@ -211,7 +205,7 @@ async function runTests() {
     false
   );
   assert(htmlCancelled.includes("CANCELLED"), "Cancelled receipt contains CANCELLED watermark");
-  assert(htmlCancelled.includes("status-badge"), "Contains status badge");
+  assert(htmlCancelled.includes('data-status="CANCELLED"'), "Records CANCELLED status");
   console.log("  ✓ Duplicate and Cancelled copy labels work without contradiction.");
 
   // ─── TEST 4: Historical Invoice with Missing Line Items (Discrepancy Reporting) ───
@@ -236,7 +230,7 @@ async function runTests() {
       discrepancyNote: "Historical line items incomplete by ₹700.00",
     }
   );
-  assert(htmlDiscrepancy.includes("Unallocated / Historical Invoice Difference"), "Reports discrepancy row explicitly");
+  assert(htmlDiscrepancy.includes("Unallocated / Historical Adjustment"), "Reports discrepancy row explicitly");
   assert(htmlDiscrepancy.includes("Historical line items incomplete by ₹700.00"), "Includes explanatory note");
   assert(htmlDiscrepancy.includes("₹10,700.00"), "Total invoice still reconciles to ₹10,700.00");
   console.log("  ✓ Historical discrepancy reported transparently without inventing fake fee heads.");
@@ -324,9 +318,9 @@ async function runTests() {
 
   // ─── TEST 9: Multi-page Print Safety ───
   console.log("\n[Test 9] Multi-page Pagination & Print Safety");
-  assert(htmlScenario.includes("thead {") && htmlScenario.includes("table-header-group"), "Repeats table headers across page breaks");
-  assert(htmlScenario.includes("tr {") && htmlScenario.includes("page-break-inside: avoid;"), "Protects table rows from page break splits");
-  assert(htmlScenario.includes(".footer-signatures") && htmlScenario.includes("page-break-inside: avoid;"), "Protects footer signatures from page break splits");
+  assert(htmlScenario.includes("table.receipt-table thead") && htmlScenario.includes("table-header-group"), "Repeats table headers across page breaks");
+  assert(htmlScenario.includes("table.receipt-table tr") && htmlScenario.includes("page-break-inside: avoid;"), "Protects table rows from page break splits");
+  assert(htmlScenario.includes(".signatures-wrapper") && htmlScenario.includes("page-break-inside: avoid;"), "Protects footer signatures from page break splits");
   console.log("  ✓ Multi-page pagination rules verified.");
 
   // ─── TEST 10: Existing Tests Signature Backwards Compatibility ───

@@ -332,11 +332,14 @@ async function runFinancialEngineTests() {
     const iraLedger = await getStudentLedgerDetails(peaceSchoolId, iraRoyStudentId, peaceAyId);
     assert(iraLedger !== null, "Successfully retrieved Student Ledger details for Ira Roy");
     assert(iraLedger?.metrics.advance_credits_paise === 100000, `Ira Roy advance credit is ₹1,000.00 (100,000 paise) (got ${iraLedger?.metrics.advance_credits_paise})`);
-    assert(iraLedger?.metrics.closing_balance_paise === 2300000, `Ira Roy net closing balance is ₹23,000.00 after advance credit offset (got ${iraLedger?.metrics.closing_balance_paise})`);
+    assert(iraLedger?.metrics.closing_balance_paise === 2400000, `Ira Roy gross closing balance is ₹24,000.00 (got ${iraLedger?.metrics.closing_balance_paise})`);
+    assert(iraLedger?.metrics.net_payable_after_credits_paise === 2300000, `Ira Roy net payable after advance credit is ₹23,000.00 (got ${iraLedger?.metrics.net_payable_after_credits_paise})`);
 
     // 4. Test Fee Reports Service
     const reportsResp = await getFeeReportsDashboardData(peaceSchoolId, { academic_year_id: peaceAyId });
-    assert(reportsResp.summary.total_billed_paise === 26120000, `Fee Reports active total billed matches ₹2,61,200.00 (got ${reportsResp.summary.total_billed_paise})`);
+    assert(reportsResp.summary.total_billed_paise === 47860000, `Fee Reports gross billed (incl. RTE gross) matches ₹4,78,600.00 (got ${reportsResp.summary.total_billed_paise})`);
+    assert(reportsResp.summary.total_discounts_paise === 21740000, `Fee Reports RTE waivers match ₹2,17,400.00 (got ${reportsResp.summary.total_discounts_paise})`);
+    assert(reportsResp.summary.total_net_billed_paise === 26120000, `Fee Reports active net billed matches ₹2,61,200.00 (got ${reportsResp.summary.total_net_billed_paise})`);
 
     // 5. Direct verification of fee_ledger journal
     const feeLedgerRows = backup.fee_ledger as FeeLedgerEntry[];
