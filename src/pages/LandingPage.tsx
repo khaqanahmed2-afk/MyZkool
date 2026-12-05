@@ -5,6 +5,11 @@ import { TrustStrip } from "../components/sections/TrustStrip";
 import { useLandingModals } from "../hooks/useLandingModals";
 import { usePageMetadata } from "../hooks/usePageMetadata";
 import { FAQS } from "../data/landingData";
+import {
+  PUBLIC_ROUTE_SEO_MAP,
+  SITE_URL,
+  buildStructuredDataGraphForRoute,
+} from "../data/seoConfig";
 
 // Lazy-load below-the-fold sections, modals, and AI advisor so Hero LCP & hydration stay fast
 const LandingBelowFold = lazy(() =>
@@ -32,7 +37,17 @@ const AiSchoolAdvisor = lazy(() =>
   }))
 );
 
-export default function LandingPage() {
+export interface LandingPageProps {
+  prerenderBelowFold?: React.ReactNode;
+  prerenderFooter?: React.ReactNode;
+}
+
+const HOME_SEO = PUBLIC_ROUTE_SEO_MAP["/"];
+
+export default function LandingPage({
+  prerenderBelowFold,
+  prerenderFooter,
+}: LandingPageProps = {}) {
   const {
     isDemoModalOpen,
     isLoginModalOpen,
@@ -48,36 +63,25 @@ export default function LandingPage() {
   } = useLandingModals();
 
   usePageMetadata({
-    title: "MyZkool | School Website Builder and Management ERP for Indian Schools",
-    description:
-      "One unified platform for school websites, admissions, fee collection, attendance, transport, and WhatsApp fee reminders. Built for Indian K-12 schools with no IT team required.",
-    canonical: "https://myzkool.in/",
-    ogImage: "https://myzkool.in/assets/landing/og-preview.jpg",
-    structuredData: {
-      "@context": "https://schema.org",
-      "@graph": [
-        {
-          "@type": "WebSite",
-          "@id": "https://myzkool.in/#website",
-          url: "https://myzkool.in/",
-          name: "MyZkool",
-          description:
-            "School website builder and cloud ERP management platform for Indian K-12 schools.",
-        },
-        {
-          "@type": "FAQPage",
-          "@id": "https://myzkool.in/#faq",
-          mainEntity: FAQS.map((faq) => ({
-            "@type": "Question",
-            name: faq.question,
-            acceptedAnswer: {
-              "@type": "Answer",
-              text: faq.answer,
-            },
-          })),
-        },
-      ],
-    },
+    title: HOME_SEO.title,
+    description: HOME_SEO.description,
+    canonical: HOME_SEO.canonical,
+    keywords: HOME_SEO.keywords,
+    ogImage: `${SITE_URL}/assets/landing/og-preview.jpg`,
+    structuredData: buildStructuredDataGraphForRoute("/", [
+      {
+        "@type": "FAQPage",
+        "@id": `${SITE_URL}/#faq`,
+        mainEntity: FAQS.map((faq) => ({
+          "@type": "Question",
+          name: faq.question,
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: faq.answer,
+          },
+        })),
+      },
+    ]),
   });
 
   // Delay mounting AI advisor until browser is idle after initial paint
@@ -119,16 +123,24 @@ export default function LandingPage() {
 
         <TrustStrip />
 
-        <Suspense fallback={null}>
-          <LandingBelowFold onOpenDemo={handleOpenDemo} />
-        </Suspense>
+        {prerenderBelowFold ? (
+          prerenderBelowFold
+        ) : (
+          <Suspense fallback={null}>
+            <LandingBelowFold onOpenDemo={handleOpenDemo} />
+          </Suspense>
+        )}
       </main>
 
-      <Suspense fallback={null}>
-        <div className="below-fold-section">
-          <Footer onOpenLegal={handleOpenLegal} />
-        </div>
-      </Suspense>
+      {prerenderFooter ? (
+        <div className="below-fold-section">{prerenderFooter}</div>
+      ) : (
+        <Suspense fallback={null}>
+          <div className="below-fold-section">
+            <Footer onOpenLegal={handleOpenLegal} />
+          </div>
+        </Suspense>
+      )}
 
       <Suspense fallback={null}>
         {isDemoModalOpen && (

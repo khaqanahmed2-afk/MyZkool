@@ -5,8 +5,8 @@
  * free of auth-related JavaScript on the critical path.
  */
 
-import React, { Suspense, lazy } from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
+import React, { Suspense, lazy, useEffect } from "react";
+import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider } from "../context/AuthContext";
 import { ProtectedRoute } from "../components/auth/ProtectedRoute";
 import { MasterAdminAuthProvider } from "../context/MasterAdminAuthContext";
@@ -166,6 +166,31 @@ const MasterAdminMonitoring = lazy(() => import("../pages/master-admin/MasterAdm
 const MasterAdminAuditLogs = lazy(() => import("../pages/master-admin/MasterAdminAuditLogs"));
 
 export default function AppRoutes() {
+  const location = useLocation();
+
+  useEffect(() => {
+    const p = location.pathname.toLowerCase();
+    const isPrivateAppRoute =
+      p.startsWith("/admin") ||
+      p.startsWith("/master-admin") ||
+      p.startsWith("/onboarding") ||
+      p === "/login" ||
+      p === "/register" ||
+      p.startsWith("/verify") ||
+      p === "/reset-password";
+
+    if (isPrivateAppRoute) {
+      let robotsMeta = document.querySelector('meta[name="robots"]');
+      if (!robotsMeta) {
+        robotsMeta = document.createElement("meta");
+        robotsMeta.setAttribute("name", "robots");
+        document.head.appendChild(robotsMeta);
+      }
+      robotsMeta.setAttribute("content", "noindex, nofollow");
+      document.querySelector('link[rel="canonical"]')?.remove();
+    }
+  }, [location.pathname]);
+
   return (
     <AuthProvider>
       <Suspense fallback={<PageLoading />}>

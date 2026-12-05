@@ -175,16 +175,43 @@ export function SchoolSelector({
     setIsOpen(false);
   };
 
-  const schoolsList: School[] = availableSchools && availableSchools.length > 0
-    ? availableSchools
-    : school
-    ? [school]
-    : [];
+  const schoolsList: School[] =
+    availableSchools && availableSchools.length > 0
+      ? availableSchools
+      : school
+      ? [school]
+      : [];
+  const canSwitchSchools = schoolsList.length > 1;
+
+  useEffect(() => {
+    if (!canSwitchSchools && isOpen) {
+      setIsOpen(false);
+    }
+  }, [canSwitchSchools, isOpen]);
 
   const activeAcademicYearLabel = currentAcademicYear?.label || "2025–2026";
-  const schoolDisplayName = school?.name || "Sunrise International School";
+  const schoolDisplayName = school?.name || "No School Assigned";
 
   if (variant === "header") {
+    if (!canSwitchSchools) {
+      return (
+        <div
+          className={`flex items-center gap-2 p-1.5 sm:px-2.5 sm:py-1.5 bg-white border border-[#E6EAF3] rounded-xl text-left shadow-2xs ${className}`}
+          data-testid="school-display-single"
+        >
+          <SchoolAvatar logoUrl={school?.logo_url} name={schoolDisplayName} size="sm" />
+          <div className="hidden sm:flex flex-col min-w-0">
+            <span className="text-xs font-bold text-[#141A2E] truncate max-w-[140px] md:max-w-[180px]">
+              {schoolDisplayName}
+            </span>
+            <span className="text-[10px] text-[#5B6478] leading-none">
+              {activeAcademicYearLabel}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className={`relative ${className}`} ref={containerRef}>
         <button
@@ -192,6 +219,7 @@ export function SchoolSelector({
           onClick={() => setIsOpen(!isOpen)}
           className="flex items-center gap-2 p-1.5 sm:px-2.5 sm:py-1.5 bg-white border border-[#E6EAF3] rounded-xl hover:border-gray-300 transition-colors cursor-pointer text-left shadow-2xs"
           title="Switch School"
+          data-testid="school-switcher-trigger"
         >
           <SchoolAvatar logoUrl={school?.logo_url} name={schoolDisplayName} size="sm" />
 
@@ -225,6 +253,30 @@ export function SchoolSelector({
     );
   }
 
+  if (!canSwitchSchools) {
+    return (
+      <div
+        className={`relative px-3.5 py-3 border-b border-[#E6EAF3] shrink-0 ${className}`}
+        data-testid="school-display-single"
+      >
+        <div className="w-full p-2.5 bg-white border border-[#E6EAF3] rounded-xl flex items-center gap-2.5 shadow-2xs text-left">
+          <SchoolAvatar logoUrl={school?.logo_url} name={schoolDisplayName} size="md" />
+          <div className="min-w-0">
+            <p
+              className="text-xs font-bold text-[#141A2E] truncate"
+              title={schoolDisplayName}
+            >
+              {schoolDisplayName}
+            </p>
+            <p className="text-[11px] text-[#5B6478] flex items-center gap-1 font-medium">
+              <span>{activeAcademicYearLabel}</span>
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={`relative px-3.5 py-3 border-b border-[#E6EAF3] shrink-0 ${className}`} ref={containerRef}>
       <button
@@ -232,6 +284,7 @@ export function SchoolSelector({
         onClick={() => setIsOpen(!isOpen)}
         className="w-full p-2.5 bg-white border border-[#E6EAF3] rounded-xl flex items-center justify-between shadow-2xs hover:border-gray-300 transition-colors cursor-pointer text-left"
         title="Click to switch school"
+        data-testid="school-switcher-trigger"
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <SchoolAvatar logoUrl={school?.logo_url} name={schoolDisplayName} size="md" />

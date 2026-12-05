@@ -23,8 +23,12 @@ function PageLoading() {
 // Landing Page — loaded eagerly for instant above-the-fold Hero LCP (no spinner roundtrip)
 import LandingPage from "./pages/LandingPage";
 
-// Dedicated About Us Page
+// Dedicated Public Marketing Pages
 const AboutPage = lazy(() => import("./pages/AboutPage"));
+const FeaturesPage = lazy(() => import("./pages/public/FeaturesPage"));
+const PricingPage = lazy(() => import("./pages/public/PricingPage"));
+const WebsiteBuilderPage = lazy(() => import("./pages/public/WebsiteBuilderPage"));
+const ContactPage = lazy(() => import("./pages/public/ContactPage"));
 
 // Public Legal & Trust Pages
 const PrivacyPolicyPage = lazy(() => import("./pages/legal/PrivacyPolicyPage"));
@@ -98,7 +102,7 @@ export default function App() {
           {/* Public landing page or custom tenant subdomain on root */}
           <Route path="/" element={<RootPage />} />
 
-          {/* Dedicated About Us page (or school '/about' page on tenant domain) */}
+          {/* Dedicated Public Marketing Routes (defer to tenant site if accessed on school domain/subdomain) */}
           <Route
             path="/about"
             element={
@@ -108,6 +112,54 @@ export default function App() {
                 </ErrorBoundary>
               ) : (
                 <AboutPage />
+              )
+            }
+          />
+          <Route
+            path="/features"
+            element={
+              isSchoolTenantHost() ? (
+                <ErrorBoundary fallbackTitle="School Website Error">
+                  <PublicSchoolWebsite />
+                </ErrorBoundary>
+              ) : (
+                <FeaturesPage />
+              )
+            }
+          />
+          <Route
+            path="/pricing"
+            element={
+              isSchoolTenantHost() ? (
+                <ErrorBoundary fallbackTitle="School Website Error">
+                  <PublicSchoolWebsite />
+                </ErrorBoundary>
+              ) : (
+                <PricingPage />
+              )
+            }
+          />
+          <Route
+            path="/school-website-builder"
+            element={
+              isSchoolTenantHost() ? (
+                <ErrorBoundary fallbackTitle="School Website Error">
+                  <PublicSchoolWebsite />
+                </ErrorBoundary>
+              ) : (
+                <WebsiteBuilderPage />
+              )
+            }
+          />
+          <Route
+            path="/contact"
+            element={
+              isSchoolTenantHost() ? (
+                <ErrorBoundary fallbackTitle="School Website Error">
+                  <PublicSchoolWebsite />
+                </ErrorBoundary>
+              ) : (
+                <ContactPage />
               )
             }
           />

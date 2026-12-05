@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import { defineConfig } from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ isSsrBuild }) => {
   return {
     define: {
       'process.env': {},
@@ -31,10 +31,12 @@ export default defineConfig(() => {
     build: {
       // Raise warning limit to avoid noise on legitimately large route chunks
       chunkSizeWarningLimit: 600,
-      rollupOptions: {
-        output: {
-          experimentalMinChunkSize: 20000,
-          manualChunks(id) {
+      rollupOptions: isSsrBuild
+        ? undefined
+        : {
+            output: {
+              experimentalMinChunkSize: 20000,
+              manualChunks(id) {
             if (!id.includes('node_modules')) return;
 
             // React + React-DOM: foundational — always needed

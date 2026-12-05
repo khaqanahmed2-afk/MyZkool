@@ -26,6 +26,10 @@ import {
   STAKEHOLDER_PILLARS,
 } from "../data/aboutData";
 import { usePageMetadata } from "../hooks/usePageMetadata";
+import {
+  PUBLIC_ROUTE_SEO_MAP,
+  buildStructuredDataGraphForRoute,
+} from "../data/seoConfig";
 
 // Lazy-load interactive modals for zero-overhead initial bundle
 const DemoModal = lazy(() =>
@@ -115,54 +119,14 @@ export default function AboutPage() {
     handleCloseLegal,
   } = useLandingModals();
 
+  const aboutSeo = PUBLIC_ROUTE_SEO_MAP["/about"];
+
   usePageMetadata({
-    title: "About MyZkool | School Management & Education Technology",
-    description:
-      "Discover MyZkool, an integrated school management and digital platform helping educational institutions simplify operations, improve communication, and build their digital presence.",
-    canonical: "https://myzkool.in/about",
-    ogImage: "https://myzkool.in/assets/landing/og-preview.jpg",
-    structuredData: {
-      "@context": "https://schema.org",
-      "@type": "AboutPage",
-      name: "About MyZkool",
-      description:
-        "Discover MyZkool, an integrated school management and digital platform helping educational institutions simplify operations, improve communication, and build their digital presence.",
-      url: "https://myzkool.in/about",
-      mainEntity: {
-        "@type": "Organization",
-        name: "MyZkool",
-        url: "https://myzkool.in",
-        foundingLocation: {
-          "@type": "Place",
-          name: "Mawai, Ayodhya, Uttar Pradesh, India",
-        },
-        address: {
-          "@type": "PostalAddress",
-          streetAddress: "Mawai",
-          addressLocality: "Ayodhya",
-          addressRegion: "Uttar Pradesh",
-          postalCode: "224117",
-          addressCountry: "India",
-        },
-      },
-      breadcrumb: {
-        "@type": "BreadcrumbList",
-        itemListElement: [
-          {
-            "@type": "ListItem",
-            position: 1,
-            name: "Home",
-            item: "https://myzkool.in/",
-          },
-          {
-            "@type": "ListItem",
-            position: 2,
-            name: "About MyZkool",
-            item: "https://myzkool.in/about",
-          },
-        ],
-      },
-    },
+    title: aboutSeo.title,
+    description: aboutSeo.description,
+    canonical: aboutSeo.canonical,
+    keywords: aboutSeo.keywords,
+    structuredData: buildStructuredDataGraphForRoute("/about"),
   });
 
   return (

@@ -1,4 +1,30 @@
 {
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "my-zkool.vercel.app"
+        }
+      ],
+      "destination": "https://myzkool.in/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.myzkool.in"
+        }
+      ],
+      "destination": "https://myzkool.in/:path*",
+      "permanent": true
+    }
+  ],
   "headers": [
     {
       "source": "/assets/(.*\\.(?:js|css))",
@@ -59,6 +85,43 @@
         {
           "key": "Cache-Control",
           "value": "no-store, no-cache, must-revalidate"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/(login|register|verify|reset-password|app-shell\\.html)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/(admin|master-admin|onboarding|pay|verify)(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": ".*\\.vercel\\.app"
+        }
+      ],
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
         }
       ]
     },
@@ -79,7 +142,69 @@
   "rewrites": [
     {
       "source": "/((?!api/|assets/|\\.well-known/|.*\\..*).*)",
-      "destination": "/index.html"
+      "missing": [
+        {
+          "type": "host",
+          "value": "myzkool.in"
+        }
+      ],
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/login",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/register",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/verify",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/verify/:path*",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/reset-password",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/pay/:path*",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/s/:path*",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/school/:path*",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/admin",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/onboarding",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/onboarding/:path*",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/master-admin",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/master-admin/:path*",
+      "destination": "/app-shell.html"
     }
   ]
 }

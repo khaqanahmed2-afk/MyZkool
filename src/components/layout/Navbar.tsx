@@ -40,18 +40,25 @@ interface DropdownLinkItem {
 
 const PRODUCT_LINKS: DropdownLinkItem[] = [
   {
+    label: "All ERP Features & Modules",
+    desc: "Students, admissions, fee management, attendance & transport",
+    href: "/features",
+    isRoute: true,
+    icon: Sparkles,
+  },
+  {
+    label: "School Website Builder India",
+    desc: "CBSE-ready CMS, themes, notices, SEO & admission enquiries",
+    href: "/school-website-builder",
+    isRoute: true,
+    icon: Globe,
+  },
+  {
     label: "Interactive Product Showcase",
     desc: "Explore Principal Overview, Fees, Attendance & CMS",
     href: "/#product-showcase",
     targetId: "product-showcase",
     icon: LayoutDashboard,
-  },
-  {
-    label: "ERP Module Bento Overview",
-    desc: "All live and upcoming modules in one view",
-    href: "/#features",
-    targetId: "features",
-    icon: Sparkles,
   },
   {
     label: "Students & Admissions",
@@ -73,13 +80,6 @@ const PRODUCT_LINKS: DropdownLinkItem[] = [
     href: "/#attendance-management",
     targetId: "attendance-management",
     icon: CalendarCheck,
-  },
-  {
-    label: "School Website Builder",
-    desc: "CMS, themes, notices, SEO & admission enquiries",
-    href: "/#website-builder",
-    targetId: "website-builder",
-    icon: Globe,
   },
   {
     label: "Transport Management",
@@ -438,13 +438,16 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenDemo }) => {
             {renderDesktopDropdown("product", "Product", PRODUCT_LINKS, true)}
             {renderDesktopDropdown("solutions", "Solutions", SOLUTIONS_LINKS)}
 
-            <a
-              href="/#pricing"
-              onClick={(e) => navigateToTarget(e, "/#pricing", "pricing")}
-              className="px-2.5 py-2 text-[13.5px] font-medium text-[#475569] hover:text-[#2563EB] hover:bg-[#F8FAFC] rounded-lg transition-colors whitespace-nowrap"
+            <Link
+              to="/pricing"
+              className={`px-2.5 py-2 text-[13.5px] font-medium rounded-lg transition-colors whitespace-nowrap ${
+                location.pathname === "/pricing"
+                  ? "text-[#2563EB] bg-[#EFF6FF]"
+                  : "text-[#475569] hover:text-[#2563EB] hover:bg-[#F8FAFC]"
+              }`}
             >
               Pricing
-            </a>
+            </Link>
 
             {renderDesktopDropdown("resources", "Resources", RESOURCES_LINKS)}
 
@@ -459,19 +462,23 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenDemo }) => {
               About
             </Link>
 
-            <a
-              href="/#contact"
-              onClick={(e) => navigateToTarget(e, "/#contact", "contact")}
-              className="px-2.5 py-2 text-[13.5px] font-medium text-[#475569] hover:text-[#2563EB] hover:bg-[#F8FAFC] rounded-lg transition-colors whitespace-nowrap"
+            <Link
+              to="/contact"
+              className={`px-2.5 py-2 text-[13.5px] font-medium rounded-lg transition-colors whitespace-nowrap ${
+                location.pathname === "/contact"
+                  ? "text-[#2563EB] bg-[#EFF6FF]"
+                  : "text-[#475569] hover:text-[#2563EB] hover:bg-[#F8FAFC]"
+              }`}
             >
               Contact
-            </a>
+            </Link>
           </nav>
 
           {/* Desktop Action Buttons */}
           <div className="hidden xl:flex items-center gap-2 shrink-0 flex-nowrap">
             <Link
               to="/login"
+              rel="nofollow"
               id="navbar-login-btn"
               className="h-10 px-3.5 flex items-center justify-center text-sm font-semibold text-[#0F172A] hover:text-[#2563EB] hover:bg-[#F8FAFC] transition-colors rounded-full whitespace-nowrap"
             >
@@ -479,6 +486,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenDemo }) => {
             </Link>
             <Link
               to="/register"
+              rel="nofollow"
               id="navbar-register-btn"
               className="h-10 px-4 flex items-center justify-center text-sm font-semibold text-[#2563EB] bg-white border border-[#2563EB] hover:bg-[#EFF6FF] active:scale-[0.98] transition-all rounded-full shadow-2xs whitespace-nowrap"
             >
@@ -544,15 +552,23 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenDemo }) => {
               {renderMobileAccordion("solutions", "Solutions", SOLUTIONS_LINKS)}
               {renderMobileAccordion("resources", "Resources", RESOURCES_LINKS)}
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-1 pt-2 border-t border-[#E2E8F0]">
-                <a
-                  href="/#pricing"
-                  onClick={(e) => navigateToTarget(e, "/#pricing", "pricing")}
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-1 pt-2 border-t border-[#E2E8F0]">
+                <Link
+                  to="/features"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-between px-3 py-2.5 text-sm font-semibold text-[#0F172A] hover:text-[#2563EB] hover:bg-[#F8FAFC] rounded-xl"
+                >
+                  <span>Features</span>
+                  <span className="text-slate-300 font-light">&rarr;</span>
+                </Link>
+                <Link
+                  to="/pricing"
+                  onClick={() => setMobileMenuOpen(false)}
                   className="flex items-center justify-between px-3 py-2.5 text-sm font-semibold text-[#0F172A] hover:text-[#2563EB] hover:bg-[#F8FAFC] rounded-xl"
                 >
                   <span>Pricing</span>
                   <span className="text-slate-300 font-light">&rarr;</span>
-                </a>
+                </Link>
                 <Link
                   to="/about"
                   onClick={() => setMobileMenuOpen(false)}
@@ -561,20 +577,21 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenDemo }) => {
                   <span>About</span>
                   <span className="text-slate-300 font-light">&rarr;</span>
                 </Link>
-                <a
-                  href="/#contact"
-                  onClick={(e) => navigateToTarget(e, "/#contact", "contact")}
+                <Link
+                  to="/contact"
+                  onClick={() => setMobileMenuOpen(false)}
                   className="flex items-center justify-between px-3 py-2.5 text-sm font-semibold text-[#0F172A] hover:text-[#2563EB] hover:bg-[#F8FAFC] rounded-xl"
                 >
                   <span>Contact</span>
                   <span className="text-slate-300 font-light">&rarr;</span>
-                </a>
+                </Link>
               </div>
             </div>
 
             <div className="pt-4 border-t border-[#E2E8F0] flex flex-col md:flex-row items-center gap-2.5">
               <Link
                 to="/login"
+                rel="nofollow"
                 onClick={() => setMobileMenuOpen(false)}
                 id="mobile-login-btn"
                 className="w-full md:flex-1 h-11 flex items-center justify-center font-medium text-[#0F172A] border border-[#E2E8F0] hover:border-[#2563EB]/30 hover:bg-[#F8FAFC] rounded-full transition-colors"
@@ -583,6 +600,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenDemo }) => {
               </Link>
               <Link
                 to="/register"
+                rel="nofollow"
                 onClick={() => setMobileMenuOpen(false)}
                 id="mobile-register-btn"
                 className="w-full md:flex-1 h-11 flex items-center justify-center font-semibold text-[#2563EB] border border-[#2563EB] bg-white hover:bg-[#EFF6FF] active:scale-[0.98] rounded-full transition-colors shadow-2xs"

@@ -50,40 +50,10 @@ function SchoolRegistrationBanner() {
 
 export default function Login() {
   usePageMetadata({
-    title: "School Management Software Sign In, School ERP in India | MyZkool",
+    title: "School Portal Sign In | MyZkool ERP",
     description:
-      "Access your Online School Management System and School Administration Software. Secure sign in for school principals, administrators, teachers, and staff.",
-    canonical: "https://myzkool.in/login",
-    structuredData: {
-      "@context": "https://schema.org",
-      "@type": "WebPage",
-      name: "MyZkool School Portal Sign In",
-      description:
-        "Secure sign in portal for MyZkool School Management Software and School ERP in India.",
-      url: "https://myzkool.in/login",
-      isPartOf: {
-        "@type": "WebSite",
-        name: "MyZkool",
-        url: "https://myzkool.in",
-      },
-      breadcrumb: {
-        "@type": "BreadcrumbList",
-        itemListElement: [
-          {
-            "@type": "ListItem",
-            position: 1,
-            name: "Home",
-            item: "https://myzkool.in/",
-          },
-          {
-            "@type": "ListItem",
-            position: 2,
-            name: "Sign In",
-            item: "https://myzkool.in/login",
-          },
-        ],
-      },
-    },
+      "Secure sign in portal for MyZkool school administrators, principals, teachers, and staff.",
+    noindex: true,
   });
 
   const navigate = useNavigate();

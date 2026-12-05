@@ -32,6 +32,7 @@ import { masterAdminUserRouter } from "./src/routes/api/masterAdminUserRoutes";
 import { masterAdminAnnouncementRouter } from "./src/routes/api/masterAdminAnnouncementRoutes";
 import { masterAdminSettingsRouter } from "./src/routes/api/masterAdminSettingsRoutes";
 import { masterAdminMonitoringRouter } from "./src/routes/api/masterAdminMonitoringRoutes";
+import { schoolAuthRouter } from "./src/routes/schoolAuthRoutes";
 import { getSchoolBySubdomain } from "./src/services/schoolService";
 import { apiErrorHandler } from "./src/middleware/errorHandler";
 
@@ -51,6 +52,7 @@ app.use("/api/academics", academicsRouter);
 app.use("/api/examinations", examinationsRouter);
 app.use("/api/fees/previous-balance", previousBalanceRouter);
 app.use("/api/website", websiteRouter);
+app.use("/api/schools", schoolAuthRouter);
 app.use("/api/public/website", publicWebsiteRouter);
 app.use("/api/deletion", deletionRouter);
 app.use("/api/master-admin/auth", masterAdminAuthRouter);
@@ -432,12 +434,23 @@ async function startServer() {
       ".md": "text/markdown; charset=utf-8",
     };
 
-    // Serve compressed & cache-controlled static text assets cleanly without external middleware
+    // Enforce permanent 308 canonical domain redirect (www.myzkool.in & my-zkool.vercel.app -> https://myzkool.in)
+    // Preserves preview deployments (my-zkool-*.vercel.app) and school subdomains (*.myzkool.in)
+    app.use((req: Request, res: Response, next) => {
+      const host = String(req.headers.host || "").split(":")[0].toLowerCase();
+      if (host === "www.myzkool.in" || host === "my-zkool.vercel.app") {
+        return res.redirect(308, `https://myzkool.in${req.originalUrl}`);
+      }
+      next();
+    });
+
+    // Serve compressed & cache-controlled non-HTML static assets cleanly without external middleware
     app.use((req: Request, res: Response, next) => {
       if (req.method !== "GET" && req.method !== "HEAD") return next();
       if (req.path.startsWith("/api/")) return next();
 
-      const cleanRel = req.path === "/" ? "index.html" : req.path.replace(/^\/+/, "");
+      const cleanRel = req.path.replace(/^\/+/, "");
+      if (!cleanRel || cleanRel.endsWith(".html")) return next();
       const ext = path.extname(cleanRel).toLowerCase();
       const mime = MIME_TYPES[ext];
       if (!mime) return next();
@@ -488,6 +501,7 @@ async function startServer() {
     app.use(
       express.static(distPath, {
         index: false,
+        redirect: false,
         setHeaders(res, filePath) {
           if (filePath.endsWith(".html")) {
             res.setHeader("Cache-Control", "no-cache");
@@ -524,11 +538,13 @@ async function startServer() {
     });
 
     app.get("*", async (_req: Request, res: Response) => {
-      const indexPath = path.join(distPath, "index.html");
-      let rawHtml = fs.readFileSync(indexPath, "utf8");
+      const host = String(_req.headers.host || "").split(":")[0].toLowerCase();
 
-      // Inject per-school SEO meta tags & JSON-LD when serving a live school portal
-      const host = String(_req.headers.host || "").split(":")[0];
+      // Redirect www.myzkool.in -> https://myzkool.in permanently
+      if (host === "www.myzkool.in") {
+        return res.redirect(301, `https://myzkool.in${_req.originalUrl}`);
+      }
+
       const hostSub = getSubdomainFromHost(host);
       const pathMatch = _req.path.match(/^\/(?:s|school)\/([a-z0-9-]+)/i);
       const targetSub = hostSub || pathMatch?.[1] || null;
@@ -539,7 +555,35 @@ async function startServer() {
         !host.includes("myzkool") &&
         !host.endsWith(".vercel.app");
 
+      const appShellPath = path.join(distPath, "app-shell.html");
+      const baseIndexPath = path.join(distPath, "index.html");
+      const cleanPath = _req.path.replace(/\/+$/, "") || "/";
+      const lowerPath = cleanPath.toLowerCase();
+
+      const sendCompressedHtml = (htmlString: string, statusCode = 200) => {
+        const raw = Buffer.from(htmlString, "utf8");
+        const accept = String(_req.headers["accept-encoding"] || "");
+        res.status(statusCode);
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Vary", "Accept-Encoding");
+        if (accept.includes("br")) {
+          res.setHeader("Content-Encoding", "br");
+          res.send(zlib.brotliCompressSync(raw));
+        } else if (accept.includes("gzip")) {
+          res.setHeader("Content-Encoding", "gzip");
+          res.send(zlib.gzipSync(raw));
+        } else {
+          res.send(raw);
+        }
+      };
+
+      // 1. Multi-tenant school portals & custom school domains
       if (targetSub || isCustomHost) {
+        let rawHtml = fs.readFileSync(
+          fs.existsSync(appShellPath) ? appShellPath : baseIndexPath,
+          "utf8"
+        );
         try {
           const resolved = await resolvePublishedPublicWebsite({ subdomain: targetSub, host });
           if (resolved.published && resolved.website) {
@@ -595,27 +639,54 @@ async function startServer() {
 
             rawHtml = rawHtml
               .replace(/<title>[\s\S]*?<\/title>/i, "")
+              .replace(/<meta\s+name=["']robots["'][\s\S]*?>\s*/gi, "")
               .replace("</head>", `    ${headInjection}\n  </head>`);
+            res.setHeader("X-Robots-Tag", robots);
           }
         } catch {
           // Serve standard SPA HTML cleanly if lookup fails
         }
+        return sendCompressedHtml(rawHtml, 200);
       }
 
-      const raw = Buffer.from(rawHtml, "utf8");
-      const accept = String(_req.headers["accept-encoding"] || "");
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("Vary", "Accept-Encoding");
-      if (accept.includes("br")) {
-        res.setHeader("Content-Encoding", "br");
-        res.send(zlib.brotliCompressSync(raw));
-      } else if (accept.includes("gzip")) {
-        res.setHeader("Content-Encoding", "gzip");
-        res.send(zlib.gzipSync(raw));
-      } else {
-        res.send(raw);
+      // 2. Pre-rendered static public marketing & legal routes
+      const prerenderedPath =
+        lowerPath === "/"
+          ? baseIndexPath
+          : path.join(distPath, lowerPath.replace(/^\/+/, ""), "index.html");
+      if (prerenderedPath.startsWith(distPath) && fs.existsSync(prerenderedPath)) {
+        res.setHeader("X-Robots-Tag", "index, follow");
+        return sendCompressedHtml(fs.readFileSync(prerenderedPath, "utf8"), 200);
       }
+
+      // 3. Authenticated ERP, onboarding, verification, & payment SPA shell (explicit noindex)
+      const isPrivateSpaRoute =
+        lowerPath === "/login" ||
+        lowerPath === "/register" ||
+        lowerPath === "/reset-password" ||
+        lowerPath === "/verify" ||
+        lowerPath.startsWith("/verify/") ||
+        lowerPath.startsWith("/pay/") ||
+        lowerPath === "/admin" ||
+        lowerPath.startsWith("/admin/") ||
+        lowerPath === "/onboarding" ||
+        lowerPath.startsWith("/onboarding/") ||
+        lowerPath === "/master-admin" ||
+        lowerPath.startsWith("/master-admin/");
+
+      if (isPrivateSpaRoute) {
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+        const shellFile = fs.existsSync(appShellPath) ? appShellPath : baseIndexPath;
+        return sendCompressedHtml(fs.readFileSync(shellFile, "utf8"), 200);
+      }
+
+      // 4. Genuine 404 for unknown URLs (never Soft-404)
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      const notFoundPath = path.join(distPath, "404.html");
+      const errHtml = fs.existsSync(notFoundPath)
+        ? fs.readFileSync(notFoundPath, "utf8")
+        : fs.readFileSync(fs.existsSync(appShellPath) ? appShellPath : baseIndexPath, "utf8");
+      return sendCompressedHtml(errHtml, 404);
     });
   }
 

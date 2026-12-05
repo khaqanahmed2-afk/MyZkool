@@ -50,9 +50,10 @@ export const Hero: React.FC<HeroProps> = ({ onOpenDemo }) => {
                 id="hero-subhead"
                 className="text-base sm:text-[17px] text-[#475569] leading-relaxed max-w-[490px]"
               >
-                Unify student records, fee collection, daily attendance,
-                transport, and your official school website inside one clean cloud
-                workspace built for Indian K-12 schools.
+                MyZkool ERP unifies student records, school fee management, daily
+                attendance, transport, and an integrated school website builder in
+                one affordable cloud workspace — serving K-12 schools in Lucknow,
+                Ayodhya, Uttar Pradesh, and across India.
               </p>
 
               {/* Core Module Indicators */}

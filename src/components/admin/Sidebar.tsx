@@ -175,6 +175,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         children: [
           { label: "School Settings", href: "/admin/settings/school" },
           { label: "Classes & Sections", href: "/admin/settings/classes" },
+          { label: "Register New School", href: "/onboarding/new-school" },
           { label: "Data Purge & Privacy", href: "/admin/settings/privacy" },
         ],
       },

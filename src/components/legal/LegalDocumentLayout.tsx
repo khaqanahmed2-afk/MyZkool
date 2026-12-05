@@ -19,6 +19,7 @@ import {
   BUSINESS_LEGAL_INFO,
   type LegalPolicyDocument,
 } from "../../data/legalPolicies";
+import { buildStructuredDataGraphForRoute } from "../../data/seoConfig";
 
 const DemoModal = lazy(() =>
   import("../ui/DemoModal").then((m) => ({ default: m.DemoModal }))
@@ -163,36 +164,9 @@ export const LegalDocumentLayout: React.FC<LegalDocumentLayoutProps> = ({
     title: policy.seoTitle,
     description: policy.seoDescription,
     canonical: canonicalUrl,
+    ogType: "article",
     ogImage: "https://myzkool.in/assets/landing/og-preview.jpg",
-    structuredData: {
-      "@context": "https://schema.org",
-      "@type": "WebPage",
-      name: policy.title,
-      description: policy.seoDescription,
-      url: canonicalUrl,
-      publisher: {
-        "@type": "Organization",
-        name: BUSINESS_LEGAL_INFO.businessName,
-        url: BUSINESS_LEGAL_INFO.website,
-      },
-      breadcrumb: {
-        "@type": "BreadcrumbList",
-        itemListElement: [
-          {
-            "@type": "ListItem",
-            position: 1,
-            name: "Home",
-            item: "https://myzkool.in/",
-          },
-          {
-            "@type": "ListItem",
-            position: 2,
-            name: policy.title,
-            item: canonicalUrl,
-          },
-        ],
-      },
-    },
+    structuredData: buildStructuredDataGraphForRoute(policy.route),
   });
 
   useEffect(() => {

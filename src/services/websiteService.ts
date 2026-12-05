@@ -1084,12 +1084,21 @@ export async function uploadWebsiteAsset({
             reader.readAsDataURL(file);
           });
 
+          const activeSchoolId =
+            typeof localStorage !== "undefined"
+              ? localStorage.getItem("myzkool_active_school_id")
+              : null;
+          const uploadHeaders: Record<string, string> = {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          };
+          if (activeSchoolId) {
+            uploadHeaders["x-school-id"] = activeSchoolId;
+          }
+
           const apiRes = await fetch("/api/website/media/upload", {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
+            headers: uploadHeaders,
             body: JSON.stringify({
               file_name: file.name,
               mime_type: normalizedMime,

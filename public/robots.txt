@@ -1,8 +1,10 @@
 User-agent: *
 Allow: /
+Allow: /features
+Allow: /school-website-builder
+Allow: /pricing
 Allow: /about
-Allow: /login
-Allow: /register
+Allow: /contact
 Allow: /privacy-policy
 Allow: /terms-of-service
 Allow: /refund-policy
@@ -10,7 +12,8 @@ Allow: /grievance-officer
 Allow: /llms.txt
 Allow: /sitemap.xml
 
-# Disallow internal control plane, dashboard, onboarding and sensitive routes from indexing
+# Disallow private dashboards, internal admin portals, onboarding, verification, payment links, and APIs
+# Note: Authentication pages (/login, /register) carry X-Robots-Tag & meta noindex, nofollow directives
 Disallow: /master-admin
 Disallow: /master-admin/
 Disallow: /admin

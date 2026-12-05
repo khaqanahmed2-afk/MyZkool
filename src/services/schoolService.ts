@@ -10,6 +10,7 @@
  */
 
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
+import { resolveVerifiedAuthorizedSchools } from "../lib/schoolAuthorization";
 import type {
   School,
   SchoolProfileInput,
@@ -67,8 +68,72 @@ export const RESERVED_SUBDOMAINS = new Set([
 
 const LOCAL_STORAGE_KEY_PREFIX = "myzkool_school_profile_";
 
+const TENANT_CACHE_PREFIXES = [
+  LOCAL_STORAGE_KEY_PREFIX,
+  "myzkool_website_",
+  "myzkool_academic_year_",
+  "myzkool_media_",
+  "myzkool_cbse_",
+  "myzkool_student_id_cards_",
+];
+
 function getSchoolCacheKey(schoolId: string): string {
   return `${LOCAL_STORAGE_KEY_PREFIX}school_${schoolId}`;
+}
+
+export function mapSchoolRow(d: any): School {
+  return {
+    id: d.id,
+    name: d.name,
+    subdomain: d.subdomain,
+    school_type: d.school_type,
+    affiliation_board: d.affiliation_board,
+    official_email: d.official_email,
+    contact_phone: d.contact_phone,
+    address: d.address,
+    city: d.city,
+    district: d.district || "",
+    state: d.state,
+    pin_code: d.pin_code,
+    logo_url: d.logo_url,
+    onboarding_completed: Boolean(d.onboarding_completed),
+    onboarding_step: d.onboarding_step || 1,
+    created_by: d.created_by,
+    created_at: d.created_at,
+    updated_at: d.updated_at,
+  };
+}
+
+/**
+ * Clears cached school selection and tenant-scoped browser caches on logout,
+ * user change, or school switch without disturbing remembered login email.
+ */
+export function clearTenantLocalCaches(options: { clearProfiles?: boolean; keepActiveSelection?: boolean } = {}): void {
+  if (typeof localStorage === "undefined") return;
+  const { clearProfiles = true, keepActiveSelection = false } = options;
+
+  try {
+    if (!keepActiveSelection) {
+      localStorage.removeItem("myzkool_active_school_id");
+    }
+
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      if (!clearProfiles && key.startsWith(LOCAL_STORAGE_KEY_PREFIX)) {
+        continue;
+      }
+      if (TENANT_CACHE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 /**
@@ -314,103 +379,58 @@ export async function getSchoolForCurrentUser(
     return { school: null, error: "Authentication required to fetch school." };
   }
 
-  // 1. Try Supabase
-  if (isSupabaseConfigured) {
-    try {
-      let query = supabase.from("schools").select("*");
-
-      if (schoolId) {
-        query = query.eq("id", schoolId);
-      } else {
-        query = query
-          .eq("created_by", userId)
-          .order("created_at", { ascending: true })
-          .limit(1);
-      }
-
-      const { data, error } = await query.maybeSingle();
-
-      if (!error && data) {
-        return {
-          school: {
-            id: data.id,
-            name: data.name,
-            subdomain: data.subdomain,
-            school_type: data.school_type,
-            affiliation_board: data.affiliation_board,
-            official_email: data.official_email,
-            contact_phone: data.contact_phone,
-            address: data.address,
-            city: data.city,
-            district: data.district || "",
-            state: data.state,
-            pin_code: data.pin_code,
-            logo_url: data.logo_url,
-            onboarding_completed: Boolean(data.onboarding_completed),
-            onboarding_step: data.onboarding_step || 1,
-            created_by: data.created_by,
-            created_at: data.created_at,
-            updated_at: data.updated_at,
-          },
-        };
-      }
-    } catch {
-      // Table may not yet be available
+  const { schools, error } = await getAuthorizedSchoolsForUser(userId);
+  if (schoolId) {
+    const authorizedMatch = schools.find((s) => s.id === schoolId) || null;
+    if (!authorizedMatch) {
+      return {
+        school: null,
+        error: error || "Unauthorized school access denied.",
+      };
     }
+    return { school: authorizedMatch };
   }
 
-  // 2. Local storage fallback
+  return { school: schools[0] || null, error };
+}
+
+function getLocalAuthorizedSchoolsForUser(userId: string): School[] {
+  if (typeof localStorage === "undefined" || !userId) return [];
+
+  const list: School[] = [];
+  const primaryUserKey = `${LOCAL_STORAGE_KEY_PREFIX}${userId}`;
+
   try {
-    if (schoolId) {
-      const bySchoolRaw = localStorage.getItem(getSchoolCacheKey(schoolId));
-      if (bySchoolRaw) {
-        const parsed = JSON.parse(bySchoolRaw) as School;
-        if (parsed?.id === schoolId) {
-          return { school: parsed };
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(LOCAL_STORAGE_KEY_PREFIX)) continue;
+      const item = localStorage.getItem(key);
+      if (!item) continue;
+      try {
+        const parsed = JSON.parse(item) as School;
+        if (!parsed?.id) continue;
+        // Strict ownership match for cached localStorage schools
+        const belongsToUser =
+          parsed.created_by === userId ||
+          (!parsed.created_by && key === primaryUserKey);
+        if (belongsToUser && !list.some((s) => s.id === parsed.id)) {
+          list.push(parsed);
         }
+      } catch {
+        // Ignore malformed cache entries
       }
-
-      const localData = localStorage.getItem(`${LOCAL_STORAGE_KEY_PREFIX}${userId}`);
-      if (localData) {
-        const parsed = JSON.parse(localData) as School;
-        if (parsed?.id === schoolId) {
-          return { school: parsed };
-        }
-      }
-
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && key.startsWith(LOCAL_STORAGE_KEY_PREFIX)) {
-          const itemStr = localStorage.getItem(key);
-          if (itemStr) {
-            try {
-              const parsed = JSON.parse(itemStr) as School;
-              if (parsed?.id === schoolId) {
-                return { school: parsed };
-              }
-            } catch {}
-          }
-        }
-      }
-
-      return { school: null };
-    }
-
-    const localData = localStorage.getItem(`${LOCAL_STORAGE_KEY_PREFIX}${userId}`);
-    if (localData) {
-      const parsed = JSON.parse(localData) as School;
-      return { school: parsed };
     }
   } catch {
-    // Storage access error
+    return [];
   }
 
-  return { school: null };
+  list.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  return list;
 }
 
 /**
- * Loads all school records that the current user is authorized to access.
- * Enforces RLS / tenant isolation (created_by = user.id OR user has profile for school).
+ * Loads ONLY schools for which the authenticated user holds verified access
+ * (school creator, active school_members row, or profile assignment).
  */
 export async function getAuthorizedSchoolsForUser(
   userId: string
@@ -419,81 +439,29 @@ export async function getAuthorizedSchoolsForUser(
     return { schools: [] };
   }
 
-  // 1. Try Supabase
+  // 1. Query Supabase via strict RPC or explicit membership resolution
   if (isSupabaseConfigured) {
     try {
-      // Under RLS:
-      // "School Admins can view own school" policy allows SELECT if created_by = auth.uid() OR id IN (SELECT school_id FROM profiles WHERE auth_id = auth.uid())
-      const { data, error } = await supabase
-        .from("schools")
-        .select("*")
-        .order("name", { ascending: true });
-
-      if (!error && data && data.length > 0) {
-        const mapped: School[] = data.map((d: any) => ({
-          id: d.id,
-          name: d.name,
-          subdomain: d.subdomain,
-          school_type: d.school_type,
-          affiliation_board: d.affiliation_board,
-          official_email: d.official_email,
-          contact_phone: d.contact_phone,
-          address: d.address,
-          city: d.city,
-          district: d.district || "",
-          state: d.state,
-          pin_code: d.pin_code,
-          logo_url: d.logo_url,
-          onboarding_completed: Boolean(d.onboarding_completed),
-          onboarding_step: d.onboarding_step || 1,
-          created_by: d.created_by,
-          created_at: d.created_at,
-          updated_at: d.updated_at,
-        }));
-        return { schools: mapped };
+      if (typeof supabase.rpc === "function") {
+        const { data: rpcData, error: rpcError } = await supabase.rpc(
+          "get_my_authorized_schools"
+        );
+        if (!rpcError && Array.isArray(rpcData)) {
+          return { schools: rpcData.map(mapSchoolRow) };
+        }
       }
-    } catch (err) {
+
+      const resolution = await resolveVerifiedAuthorizedSchools(supabase, userId);
+      return {
+        schools: resolution.authorizedSchools.map(mapSchoolRow),
+      };
+    } catch (err: any) {
       console.warn("getAuthorizedSchoolsForUser Supabase error:", err);
     }
   }
 
-  // 2. Local storage fallback for offline / preview
-  try {
-    const list: School[] = [];
-    const localData = localStorage.getItem(`${LOCAL_STORAGE_KEY_PREFIX}${userId}`);
-    if (localData) {
-      try {
-        const parsed = JSON.parse(localData) as School;
-        if (parsed?.id) list.push(parsed);
-      } catch {}
-    }
-
-    // Check other potential cached schools in localStorage
-    if (typeof localStorage !== "undefined") {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && key.startsWith(LOCAL_STORAGE_KEY_PREFIX)) {
-          const item = localStorage.getItem(key);
-          if (item) {
-            try {
-              const parsed = JSON.parse(item) as School;
-              if (parsed && parsed.id && !list.some((s) => s.id === parsed.id)) {
-                list.push(parsed);
-              }
-            } catch {}
-          }
-        }
-      }
-    }
-
-    if (list.length > 0) {
-      return { schools: list };
-    }
-  } catch {
-    // Storage access error
-  }
-
-  return { schools: [] };
+  // 2. Strict user-scoped localStorage fallback for offline / preview / unconfigured mode
+  return { schools: getLocalAuthorizedSchoolsForUser(userId) };
 }
 
 /**
@@ -814,6 +782,24 @@ export async function saveSchoolProfile({
             success: false,
             error: "Failed to save school profile to database. Please try again.",
           };
+        }
+
+        // Ensure creator receives explicit active owner membership in school_members
+        try {
+          await supabase
+            .from("school_members")
+            .upsert(
+              {
+                school_id: schoolRecord.id,
+                user_id: userId,
+                role: "owner",
+                extra_permissions: [],
+                active: true,
+              },
+              { onConflict: "school_id,user_id" }
+            );
+        } catch {
+          // Trigger may have already created the owner membership row
         }
       }
 

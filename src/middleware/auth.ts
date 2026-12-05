@@ -13,6 +13,10 @@
 import type { Request, Response, NextFunction } from "express";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
+import {
+  resolveRequestedSchoolAccess,
+  resolveVerifiedAuthorizedSchools,
+} from "../lib/schoolAuthorization";
 
 export interface AuthenticatedUser {
   id: string;
@@ -60,12 +64,17 @@ export async function requireSchoolContext(req: Request, res: Response, next: Ne
   try {
     // 1. Check if schoolId / user was already securely attached (e.g. by test runner or internal upstream)
     if (req.schoolId && req.user?.school_id) {
-      // Verify no cross-tenant mismatch with header
-      const headerSchoolId = req.headers["x-school-id"] as string | undefined;
-      if (headerSchoolId && headerSchoolId !== req.schoolId) {
+      const mismatchedSource = [
+        req.headers["x-school-id"] as string | undefined,
+        typeof req.body?.school_id === "string" ? req.body.school_id : undefined,
+        typeof req.query?.school_id === "string" ? req.query.school_id : undefined,
+        typeof req.params?.schoolId === "string" ? req.params.schoolId : undefined,
+      ].find((val) => Boolean(val && val !== req.schoolId));
+
+      if (mismatchedSource) {
         return res.status(403).json({
           code: "CROSS_TENANT_FORBIDDEN",
-          error: "Cross-tenant access denied: request header school does not match authenticated school.",
+          error: "Cross-tenant access denied: requested school does not match authenticated school.",
         });
       }
       return next();
@@ -128,88 +137,38 @@ export async function requireSchoolContext(req: Request, res: Response, next: Ne
 
     const authUser = authData.user;
 
-    // 5. Resolve user's profile and confirmed school_id from PostgreSQL (never trust user_metadata)
-    let schoolId: string | null = null;
-    let userRole = "school_admin";
-    let extraPermissions: string[] = [];
+    // 5. Resolve ONLY verified authorized schools for authUser.id (created_by, active school_members, profiles.school_id)
+    const resolution = await resolveVerifiedAuthorizedSchools(reqClient, authUser.id);
+    const access = resolveRequestedSchoolAccess({
+      membershipsBySchoolId: resolution.membershipsBySchoolId,
+      allowedSchoolIds: resolution.allowedSchoolIds,
+      authorizedSchools: resolution.authorizedSchools,
+      profileDefaultSchoolId: resolution.profileDefaultSchoolId,
+      requestedHeaderSchoolId: req.headers["x-school-id"] as string | undefined,
+      requestedBodySchoolId: typeof req.body?.school_id === "string" ? req.body.school_id : undefined,
+      requestedQuerySchoolId: typeof req.query?.school_id === "string" ? req.query.school_id : undefined,
+      requestedParamSchoolId: typeof req.params?.schoolId === "string" ? req.params.schoolId : undefined,
+    });
 
-    // Attempt lookup from profiles table using authenticated RLS client
-    const { data: profile } = await reqClient
-      .from("profiles")
-      .select("id, school_id, role, full_name, email, custom_permissions")
-      .eq("auth_id", authUser.id)
-      .maybeSingle();
-
-    if (profile?.school_id) {
-      schoolId = profile.school_id;
-      userRole = profile.role || userRole;
-      if (Array.isArray((profile as any).custom_permissions)) {
-        extraPermissions = (profile as any).custom_permissions;
-      }
-    } else {
-      // Fallback: Check school_members or schools.created_by
-      const { data: membership } = await reqClient
-        .from("school_members")
-        .select("school_id, role, extra_permissions")
-        .eq("user_id", authUser.id)
-        .eq("active", true)
-        .limit(1)
-        .maybeSingle();
-
-      if (membership?.school_id) {
-        schoolId = membership.school_id;
-        userRole = membership.role || userRole;
-        if (Array.isArray(membership.extra_permissions)) {
-          extraPermissions = membership.extra_permissions;
-        }
-      } else {
-        const { data: school } = await reqClient
-          .from("schools")
-          .select("id")
-          .eq("created_by", authUser.id)
-          .limit(1)
-          .maybeSingle();
-
-        if (school?.id) {
-          schoolId = school.id;
-        }
-      }
-    }
-
-    if (!schoolId) {
-      return res.status(403).json({
-        code: "NO_SCHOOL_CONTEXT",
-        error: "User is not associated with an active school tenant.",
+    if ("status" in access) {
+      return res.status(access.status).json({
+        code: access.code,
+        error: access.error,
       });
     }
 
-    // 6. Cross-tenant check: if client passed x-school-id or body.school_id, verify it matches
-    const clientHeaderSchoolId = req.headers["x-school-id"] as string | undefined;
-    if (clientHeaderSchoolId && clientHeaderSchoolId !== schoolId) {
-      return res.status(403).json({
-        code: "CROSS_TENANT_FORBIDDEN",
-        error: "Cross-tenant access denied: specified school does not match authenticated tenant.",
-      });
-    }
-
-    if (req.body && req.body.school_id && req.body.school_id !== schoolId) {
-      return res.status(403).json({
-        code: "CROSS_TENANT_FORBIDDEN",
-        error: "Cross-tenant access denied: body school_id does not match authenticated tenant.",
-      });
-    }
-
-    // 7. Attach verified context & RLS client to request
+    // 6. Attach verified context & RLS client to request
     req.supabaseClient = reqClient;
     req.user = {
       id: authUser.id,
       email: authUser.email,
-      role: userRole,
-      school_id: schoolId,
-      extra_permissions: extraPermissions,
+      role: access.role,
+      school_id: access.schoolId,
+      extra_permissions: access.extraPermissions,
     };
-    req.schoolId = schoolId;
-    req.userRole = userRole;
+    req.schoolId = access.schoolId;
+    req.userRole = access.role;
+    req.userPermissions = access.extraPermissions;
 
     next();
   } catch (error: any) {

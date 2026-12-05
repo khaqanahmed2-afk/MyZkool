@@ -28,7 +28,12 @@ export function getAuthenticatedSupabaseClient(req: MasterAdminRequest): any {
       global: {
         headers: {
           Authorization: `Bearer ${token}`,
+          "x-myzkool-master-scope": "true",
         },
+      },
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
       },
     });
     req.supabaseClient = client;

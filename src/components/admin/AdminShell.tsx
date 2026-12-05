@@ -13,13 +13,19 @@ export function AdminShell() {
   const location = useLocation();
 
   useEffect(() => {
+    let active = true;
     if (authSchool) {
       setSchool(authSchool);
     } else if (user && schoolId) {
       getSchoolForCurrentUser(user.id, schoolId).then(({ school: fetchedSchool }) => {
-        if (fetchedSchool) setSchool(fetchedSchool);
+        if (active) setSchool(fetchedSchool ?? null);
       });
+    } else {
+      setSchool(null);
     }
+    return () => {
+      active = false;
+    };
   }, [authSchool, user, schoolId]);
 
   // Close mobile menu on route change

@@ -5,12 +5,17 @@ import React, {
   useState,
   useMemo,
   useCallback,
+  useRef,
 } from "react";
 import type { User, Session, AuthError } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
 import type { UserRole, UserProfile, AuthActionResult } from "../types/auth";
 import type { School } from "../types/school";
-import { getSchoolForCurrentUser, getAuthorizedSchoolsForUser } from "../services/schoolService";
+import {
+  getSchoolForCurrentUser,
+  getAuthorizedSchoolsForUser,
+  clearTenantLocalCaches,
+} from "../services/schoolService";
 import { getCurrentAcademicYear } from "../services/academicService";
 import type { AcademicYear } from "../types/academic";
 
@@ -245,6 +250,61 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     [],
   );
 
+  const lastAuthUserIdRef = useRef<string | null>(null);
+
+  const loadTenantContextForUser = useCallback(
+    async (authUser: User, preferredSchoolId?: string | null) => {
+      if (lastAuthUserIdRef.current && lastAuthUserIdRef.current !== authUser.id) {
+        clearTenantLocalCaches();
+      }
+      lastAuthUserIdRef.current = authUser.id;
+
+      const userProfile = await resolveUserProfile(authUser);
+      const { schools: authSchools } = await getAuthorizedSchoolsForUser(authUser.id);
+
+      const storedSchoolId =
+        typeof localStorage !== "undefined"
+          ? localStorage.getItem("myzkool_active_school_id")
+          : null;
+
+      // Only accept preferred/cached/profile school if user holds verified membership
+      const candidateIds = [preferredSchoolId, storedSchoolId, userProfile.school_id];
+      const selectedSchool =
+        candidateIds
+          .map((id) => (id ? authSchools.find((s) => s.id === id) || null : null))
+          .find((s): s is School => s !== null) ??
+        authSchools[0] ??
+        null;
+
+      if (typeof localStorage !== "undefined") {
+        if (selectedSchool?.id) {
+          localStorage.setItem("myzkool_active_school_id", selectedSchool.id);
+        } else {
+          localStorage.removeItem("myzkool_active_school_id");
+        }
+      }
+
+      const effectiveProfile: UserProfile = {
+        ...userProfile,
+        school_id: selectedSchool?.id ?? null,
+      };
+
+      let ay: AcademicYear | null = null;
+      if (selectedSchool?.id) {
+        const { academicYear } = await getCurrentAcademicYear(selectedSchool.id);
+        ay = academicYear;
+      }
+
+      return {
+        profile: effectiveProfile,
+        school: selectedSchool,
+        availableSchools: authSchools,
+        academicYear: ay,
+      };
+    },
+    [resolveUserProfile],
+  );
+
   // Initialize and listen to Supabase Auth state
   useEffect(() => {
     let isMounted = true;
@@ -294,41 +354,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
             setSession(data.session);
             setUser(data.session.user);
-            const userProfile = await resolveUserProfile(data.session.user);
+            const ctx = await loadTenantContextForUser(data.session.user);
             if (isMounted) {
-              setProfile(userProfile);
-              // Respect saved active school preference if valid
-              const storedSchoolId = typeof localStorage !== "undefined"
-                ? localStorage.getItem("myzkool_active_school_id")
-                : null;
-              const targetSchoolId = storedSchoolId || userProfile.school_id;
-
-              const { school: userSchool } = await getSchoolForCurrentUser(
-                data.session.user.id,
-                targetSchoolId,
-              );
-              const { schools: authSchools } = await getAuthorizedSchoolsForUser(
-                data.session.user.id
-              );
-
-              let mergedSchools = [...authSchools];
-              if (userSchool && !mergedSchools.some((s) => s.id === userSchool.id)) {
-                mergedSchools.unshift(userSchool);
-              }
-
-              let ay: AcademicYear | null = null;
-              if (userSchool?.id) {
-                const { academicYear } = await getCurrentAcademicYear(userSchool.id);
-                ay = academicYear;
-              }
-
-              if (isMounted) {
-                setSchool(userSchool);
-                setAvailableSchools(mergedSchools);
-                setCurrentAcademicYear(ay);
-              }
+              setProfile(ctx.profile);
+              setSchool(ctx.school);
+              setAvailableSchools(ctx.availableSchools);
+              setCurrentAcademicYear(ctx.academicYear);
             }
           } else {
+            lastAuthUserIdRef.current = null;
+            clearTenantLocalCaches();
             setSession(null);
             setUser(null);
             setProfile(null);
@@ -368,37 +403,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         setTimeout(async () => {
           if (!isMounted) return;
           try {
-            const userProfile = await resolveUserProfile(newSession.user);
-            if (!isMounted) return;
-            setProfile(userProfile);
-            const storedSchoolId = typeof localStorage !== "undefined"
-              ? localStorage.getItem("myzkool_active_school_id")
-              : null;
-            const targetSchoolId = storedSchoolId || userProfile.school_id;
-
-            const { school: userSchool } = await getSchoolForCurrentUser(
-              newSession.user.id,
-              targetSchoolId,
-            );
-            const { schools: authSchools } = await getAuthorizedSchoolsForUser(
-              newSession.user.id
-            );
-
-            let mergedSchools = [...authSchools];
-            if (userSchool && !mergedSchools.some((s) => s.id === userSchool.id)) {
-              mergedSchools.unshift(userSchool);
-            }
-
-            let ay: AcademicYear | null = null;
-            if (userSchool?.id) {
-              const { academicYear } = await getCurrentAcademicYear(userSchool.id);
-              ay = academicYear;
-            }
-
+            const ctx = await loadTenantContextForUser(newSession.user);
             if (isMounted) {
-              setSchool(userSchool);
-              setAvailableSchools(mergedSchools);
-              setCurrentAcademicYear(ay);
+              setProfile(ctx.profile);
+              setSchool(ctx.school);
+              setAvailableSchools(ctx.availableSchools);
+              setCurrentAcademicYear(ctx.academicYear);
             }
           } catch (err) {
             console.warn("Failed to resolve user context on auth state change:", err);
@@ -407,6 +417,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           }
         }, 0);
       } else {
+        lastAuthUserIdRef.current = null;
+        clearTenantLocalCaches();
         setProfile(null);
         setSchool(null);
         setAvailableSchools([]);
@@ -419,7 +431,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       isMounted = false;
       subscription?.unsubscribe();
     };
-  }, [resolveUserProfile]);
+  }, [loadTenantContextForUser]);
 
   const signIn = async (
     email: string,
@@ -462,16 +474,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       let resolvedProfile: UserProfile | undefined = undefined;
 
       if (data.user) {
+        clearTenantLocalCaches();
         setUser(data.user);
         setSession(data.session);
-        const resolved = await resolveUserProfile(data.user);
-        resolvedProfile = resolved;
-        setProfile(resolved);
-        const { school: userSchool } = await getSchoolForCurrentUser(
-          data.user.id,
-          resolved.school_id,
-        );
-        setSchool(userSchool);
+        const ctx = await loadTenantContextForUser(data.user);
+        resolvedProfile = ctx.profile;
+        setProfile(ctx.profile);
+        setSchool(ctx.school);
+        setAvailableSchools(ctx.availableSchools);
+        setCurrentAcademicYear(ctx.academicYear);
       }
 
       return { success: true, profile: resolvedProfile };
@@ -597,8 +608,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         console.error("Error during Supabase sign-out:", err);
       }
     }
+    lastAuthUserIdRef.current = null;
+    clearTenantLocalCaches();
     if (typeof localStorage !== "undefined") {
-      localStorage.removeItem("myzkool_active_school_id");
       localStorage.removeItem("myzkool_remember_me");
     }
     if (typeof sessionStorage !== "undefined") {
@@ -711,31 +723,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       setSession(data.session);
       setUser(data.session.user);
-      const resolved = await resolveUserProfile(data.session.user);
-      setProfile(resolved);
-      const storedSchoolId = typeof localStorage !== "undefined"
-        ? localStorage.getItem("myzkool_active_school_id")
-        : null;
-      const targetSchoolId = storedSchoolId || resolved.school_id;
-      const { school: userSchool } = await getSchoolForCurrentUser(
-        data.session.user.id,
-        targetSchoolId,
-      );
-      const { schools: authSchools } = await getAuthorizedSchoolsForUser(
-        data.session.user.id
-      );
-      let mergedSchools = [...authSchools];
-      if (userSchool && !mergedSchools.some((s) => s.id === userSchool.id)) {
-        mergedSchools.unshift(userSchool);
-      }
-      let ay: AcademicYear | null = null;
-      if (userSchool?.id) {
-        const { academicYear } = await getCurrentAcademicYear(userSchool.id);
-        ay = academicYear;
-      }
-      setSchool(userSchool);
-      setAvailableSchools(mergedSchools);
-      setCurrentAcademicYear(ay);
+      const ctx = await loadTenantContextForUser(data.session.user);
+      setProfile(ctx.profile);
+      setSchool(ctx.school);
+      setAvailableSchools(ctx.availableSchools);
+      setCurrentAcademicYear(ctx.academicYear);
     } catch (err) {
       console.warn("Failed to refresh session:", err);
     }
@@ -745,32 +737,66 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     async (newSchoolId: string): Promise<{ success: boolean; error?: string }> => {
       if (!newSchoolId) return { success: false, error: "School ID is required." };
       try {
-        let target = availableSchools.find((s) => s.id === newSchoolId) || null;
-        if (!target && user) {
-          const { school: fetched } = await getSchoolForCurrentUser(user.id, newSchoolId);
-          target = fetched;
-        }
+        // Re-verify active memberships before allowing switch
+        const verifiedSchools = user
+          ? (await getAuthorizedSchoolsForUser(user.id)).schools
+          : availableSchools;
+        const target = verifiedSchools.find((s) => s.id === newSchoolId) || null;
 
         if (!target) {
-          return { success: false, error: "School not found or access denied." };
+          return {
+            success: false,
+            error: "Access denied: you are not authorized to switch to that school.",
+          };
         }
+
+        if (isSupabaseConfigured && user && typeof window !== "undefined") {
+          const accessToken = session?.access_token;
+          if (accessToken) {
+            try {
+              const apiRes = await fetch("/api/schools/switch", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${accessToken}`,
+                },
+                body: JSON.stringify({ schoolId: newSchoolId }),
+              });
+
+              if (apiRes.status === 403) {
+                const payload = await apiRes.json().catch(() => ({}));
+                return {
+                  success: false,
+                  error:
+                    payload?.error ||
+                    "Cross-tenant access denied: unauthorized school switch.",
+                };
+              }
+            } catch {
+              // Fallback to direct authenticated profile update if backend API unreachable
+              await supabase
+                .from("profiles")
+                .update({ school_id: newSchoolId })
+                .eq("auth_id", user.id);
+            }
+          } else {
+            await supabase
+              .from("profiles")
+              .update({ school_id: newSchoolId })
+              .eq("auth_id", user.id);
+          }
+        }
+
+        clearTenantLocalCaches({
+          clearProfiles: isSupabaseConfigured,
+          keepActiveSelection: false,
+        });
 
         if (typeof localStorage !== "undefined") {
           localStorage.setItem("myzkool_active_school_id", newSchoolId);
         }
 
-        if (isSupabaseConfigured && user) {
-          try {
-            const profileSchoolPayload = { school_id: newSchoolId };
-            await supabase
-              .from("profiles")
-              .update(profileSchoolPayload)
-              .eq("auth_id", user.id);
-          } catch (dbErr) {
-            console.warn("Could not update profile school_id:", dbErr);
-          }
-        }
-
+        setAvailableSchools(verifiedSchools);
         setSchool(target);
         setProfile((prev) => (prev ? { ...prev, school_id: newSchoolId } : null));
 
@@ -782,30 +808,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         return { success: false, error: err?.message || "Failed to switch school." };
       }
     },
-    [availableSchools, user]
+    [availableSchools, session?.access_token, user]
   );
 
   const refreshSchool = useCallback(async (): Promise<void> => {
     if (!user) return;
-    const storedSchoolId = typeof localStorage !== "undefined"
-      ? localStorage.getItem("myzkool_active_school_id")
-      : null;
-    const targetId = storedSchoolId || school?.id || profile?.school_id || undefined;
-    const { school: userSchool } = await getSchoolForCurrentUser(user.id, targetId);
-    const { schools: authSchools } = await getAuthorizedSchoolsForUser(user.id);
-    let mergedSchools = [...authSchools];
-    if (userSchool && !mergedSchools.some((s) => s.id === userSchool.id)) {
-      mergedSchools.unshift(userSchool);
-    }
-    let ay: AcademicYear | null = null;
-    if (userSchool?.id) {
-      const { academicYear } = await getCurrentAcademicYear(userSchool.id);
-      ay = academicYear;
-    }
-    setSchool(userSchool);
-    setAvailableSchools(mergedSchools);
-    setCurrentAcademicYear(ay);
-  }, [user, school?.id, profile?.school_id]);
+    const preferredId =
+      (typeof localStorage !== "undefined"
+        ? localStorage.getItem("myzkool_active_school_id")
+        : null) ||
+      school?.id ||
+      profile?.school_id;
+    const ctx = await loadTenantContextForUser(user, preferredId);
+    setProfile(ctx.profile);
+    setSchool(ctx.school);
+    setAvailableSchools(ctx.availableSchools);
+    setCurrentAcademicYear(ctx.academicYear);
+  }, [loadTenantContextForUser, profile?.school_id, school?.id, user]);
 
   const value = useMemo(
     () => ({

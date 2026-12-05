@@ -1,4 +1,4 @@
-﻿import React, { useState } from "react";
+import React, { useState } from "react";
 import { Link, useNavigate, Navigate } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { AuthLayout } from "../../components/auth/AuthLayout";
@@ -19,40 +19,10 @@ import { usePageMetadata } from "../../hooks/usePageMetadata";
 
 export default function Register() {
   usePageMetadata({
-    title: "Register Your School, Start Free Setup",
+    title: "Register Your School | MyZkool ERP",
     description:
-      "Create your school website and setup your management ERP in minutes. Built for Indian K-12 schools.",
-    canonical: "https://myzkool.in/register",
-    structuredData: {
-      "@context": "https://schema.org",
-      "@type": "WebPage",
-      name: "Register Your School | MyZkool",
-      description:
-        "Create your school website and set up your cloud school management ERP on MyZkool.",
-      url: "https://myzkool.in/register",
-      isPartOf: {
-        "@type": "WebSite",
-        name: "MyZkool",
-        url: "https://myzkool.in",
-      },
-      breadcrumb: {
-        "@type": "BreadcrumbList",
-        itemListElement: [
-          {
-            "@type": "ListItem",
-            position: 1,
-            name: "Home",
-            item: "https://myzkool.in/",
-          },
-          {
-            "@type": "ListItem",
-            position: 2,
-            name: "Register School",
-            item: "https://myzkool.in/register",
-          },
-        ],
-      },
-    },
+      "Create your school website and set up your cloud school management ERP on MyZkool.",
+    noindex: true,
   });
 
   const navigate = useNavigate();

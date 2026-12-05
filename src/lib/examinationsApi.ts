@@ -10,6 +10,13 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
     "Content-Type": "application/json",
   };
 
+  if (typeof localStorage !== "undefined") {
+    const activeSchoolId = localStorage.getItem("myzkool_active_school_id");
+    if (activeSchoolId) {
+      headers["x-school-id"] = activeSchoolId;
+    }
+  }
+
   if (isSupabaseConfigured) {
     try {
       const { data } = await supabase.auth.getSession();

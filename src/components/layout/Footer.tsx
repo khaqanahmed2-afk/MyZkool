@@ -54,6 +54,30 @@ export const Footer: React.FC<FooterProps> = () => {
             <ul className="space-y-2.5 text-sm">
               <li>
                 <Link
+                  to="/features"
+                  className="hover:text-[#2563EB] transition-colors font-medium text-[#0F172A]"
+                >
+                  ERP Features &amp; Modules
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/school-website-builder"
+                  className="hover:text-[#2563EB] transition-colors font-medium text-[#0F172A]"
+                >
+                  School Website Builder India
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/pricing"
+                  className="hover:text-[#2563EB] transition-colors font-medium text-[#0F172A]"
+                >
+                  Pricing &amp; Plans
+                </Link>
+              </li>
+              <li>
+                <Link
                   to="/about"
                   className="hover:text-[#2563EB] transition-colors font-medium text-[#2563EB]"
                 >
@@ -61,19 +85,19 @@ export const Footer: React.FC<FooterProps> = () => {
                 </Link>
               </li>
               <li>
-                <a
-                  href="/#product-showcase"
-                  className="hover:text-[#2563EB] transition-colors"
+                <Link
+                  to="/contact"
+                  className="hover:text-[#2563EB] transition-colors font-medium text-[#0F172A]"
                 >
-                  Interactive Product Preview
-                </a>
+                  Contact &amp; Book Demo
+                </Link>
               </li>
               <li>
                 <a
-                  href="/#features"
+                  href="/#fee-management"
                   className="hover:text-[#2563EB] transition-colors"
                 >
-                  ERP Modules Bento
+                  School Fee Management
                 </a>
               </li>
               <li>
@@ -82,30 +106,6 @@ export const Footer: React.FC<FooterProps> = () => {
                   className="hover:text-[#2563EB] transition-colors"
                 >
                   Students &amp; Admissions
-                </a>
-              </li>
-              <li>
-                <a
-                  href="/#fee-management"
-                  className="hover:text-[#2563EB] transition-colors"
-                >
-                  Fee Management &amp; Receipts
-                </a>
-              </li>
-              <li>
-                <a
-                  href="/#website-builder"
-                  className="hover:text-[#2563EB] transition-colors"
-                >
-                  School Website Builder
-                </a>
-              </li>
-              <li>
-                <a
-                  href="/#pricing"
-                  className="hover:text-[#2563EB] transition-colors"
-                >
-                  Pricing &amp; Plans
                 </a>
               </li>
               <li>

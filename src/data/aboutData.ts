@@ -68,7 +68,7 @@ export const FOUNDERS: Founder[] = [
     role: "Co-Founder, Business & Growth",
     badge: "Strategy & Expansion",
     image: "/Aqsa%20Ibrahim.webp",
-    fallbackImage: "https://my-zkool.vercel.app/Aqsa%20Ibrahim.webp",
+    fallbackImage: "/founder-neutral-avatar.svg",
     description:
       "Leads business development, market research, brand positioning, marketing initiatives, and growth strategy. Focuses on building MyZkool's presence and connecting the platform with educational institutions.",
     linkedin: "https://www.linkedin.com/in/aqsa-ibrahim-0bb7b2434/",
