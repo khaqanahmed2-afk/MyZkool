@@ -128,7 +128,7 @@
       ]
     },
     {
-      "source": "/(login|register|verify|reset-password|app-shell\\.html)",
+      "source": "/(login|register|verify|reset-password|app-shell|app-shell\\.html)",
       "headers": [
         {
           "key": "X-Robots-Tag",
@@ -183,63 +183,63 @@
           "value": "myzkool.in"
         }
       ],
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/login",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/register",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/verify",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/verify/:path*",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/reset-password",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/pay/:path*",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/s/:path*",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/school/:path*",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/admin",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/admin/:path*",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/onboarding",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/onboarding/:path*",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/master-admin",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/master-admin/:path*",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     }
   ]
 }

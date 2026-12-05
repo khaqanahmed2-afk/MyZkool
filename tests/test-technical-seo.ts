@@ -218,6 +218,8 @@ async function run() {
   }
   const hasWildcardIndexRewrite = (vercelCfg.rewrites || []).some((r: any) => r.destination === "/index.html");
   assert.ok(!hasWildcardIndexRewrite, "vercel.json must not rewrite unknown URLs to /index.html (prevents Soft 404)");
+  const hasHtmlExtRewrite = (vercelCfg.rewrites || []).some((r: any) => String(r.destination || "").endsWith(".html"));
+  assert.ok(!hasHtmlExtRewrite, "vercel.json with cleanUrls:true must target /app-shell without .html extension");
   for (const routeSeo of PUBLIC_INDEXABLE_ROUTES) {
     const filePath =
       routeSeo.path === "/"
