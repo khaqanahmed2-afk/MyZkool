@@ -9,15 +9,21 @@ import WebsiteBuilderPage from "./pages/public/WebsiteBuilderPage";
 import PricingPage from "./pages/public/PricingPage";
 import AboutPage from "./pages/AboutPage";
 import ContactPage from "./pages/public/ContactPage";
+import BookDemoPage from "./pages/public/BookDemoPage";
+import FaqPage from "./pages/public/FaqPage";
 import PrivacyPolicyPage from "./pages/legal/PrivacyPolicyPage";
 import TermsOfServicePage from "./pages/legal/TermsOfServicePage";
 import RefundPolicyPage from "./pages/legal/RefundPolicyPage";
 import GrievanceRedressalPage from "./pages/legal/GrievanceRedressalPage";
 import NotFoundPage from "./pages/NotFoundPage";
-import { PUBLIC_INDEXABLE_ROUTES, buildStructuredDataGraphForRoute } from "./data/seoConfig";
+import {
+  PUBLIC_INDEXABLE_ROUTES,
+  buildHomepageSiteNameSchema,
+  buildStructuredDataGraphForRoute,
+} from "./data/seoConfig";
 import { FAQS } from "./data/landingData";
 
-export { PUBLIC_INDEXABLE_ROUTES };
+export { PUBLIC_INDEXABLE_ROUTES, buildHomepageSiteNameSchema };
 
 export function getStructuredDataForPrerender(routePath: string): Record<string, unknown> | null {
   if (routePath === "/404") return null;
@@ -67,6 +73,12 @@ export function renderPublicRouteHtml(routePath: string): string {
       break;
     case "/contact":
       element = <ContactPage />;
+      break;
+    case "/demo":
+      element = <BookDemoPage />;
+      break;
+    case "/faq":
+      element = <FaqPage />;
       break;
     case "/privacy-policy":
       element = <PrivacyPolicyPage />;

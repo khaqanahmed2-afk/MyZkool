@@ -3,25 +3,47 @@
   "trailingSlash": false,
   "redirects": [
     {
-      "source": "/:path*",
+      "source": "/",
       "has": [
         {
           "type": "host",
           "value": "my-zkool.vercel.app"
         }
       ],
-      "destination": "https://myzkool.in/:path*",
+      "destination": "https://myzkool.in/",
       "permanent": true
     },
     {
-      "source": "/:path*",
+      "source": "/:path+",
+      "has": [
+        {
+          "type": "host",
+          "value": "my-zkool.vercel.app"
+        }
+      ],
+      "destination": "https://myzkool.in/:path+",
+      "permanent": true
+    },
+    {
+      "source": "/",
       "has": [
         {
           "type": "host",
           "value": "www.myzkool.in"
         }
       ],
-      "destination": "https://myzkool.in/:path*",
+      "destination": "https://myzkool.in/",
+      "permanent": true
+    },
+    {
+      "source": "/:path+",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.myzkool.in"
+        }
+      ],
+      "destination": "https://myzkool.in/:path+",
       "permanent": true
     }
   ],
@@ -50,6 +72,19 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=604800, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/site\\.webmanifest",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/manifest+json; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400"
         }
       ]
     },

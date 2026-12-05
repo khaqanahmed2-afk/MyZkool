@@ -29,6 +29,8 @@ const FeaturesPage = lazy(() => import("./pages/public/FeaturesPage"));
 const PricingPage = lazy(() => import("./pages/public/PricingPage"));
 const WebsiteBuilderPage = lazy(() => import("./pages/public/WebsiteBuilderPage"));
 const ContactPage = lazy(() => import("./pages/public/ContactPage"));
+const BookDemoPage = lazy(() => import("./pages/public/BookDemoPage"));
+const FaqPage = lazy(() => import("./pages/public/FaqPage"));
 
 // Public Legal & Trust Pages
 const PrivacyPolicyPage = lazy(() => import("./pages/legal/PrivacyPolicyPage"));
@@ -160,6 +162,30 @@ export default function App() {
                 </ErrorBoundary>
               ) : (
                 <ContactPage />
+              )
+            }
+          />
+          <Route
+            path="/demo"
+            element={
+              isSchoolTenantHost() ? (
+                <ErrorBoundary fallbackTitle="School Website Error">
+                  <PublicSchoolWebsite />
+                </ErrorBoundary>
+              ) : (
+                <BookDemoPage />
+              )
+            }
+          />
+          <Route
+            path="/faq"
+            element={
+              isSchoolTenantHost() ? (
+                <ErrorBoundary fallbackTitle="School Website Error">
+                  <PublicSchoolWebsite />
+                </ErrorBoundary>
+              ) : (
+                <FaqPage />
               )
             }
           />

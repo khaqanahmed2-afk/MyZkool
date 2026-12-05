@@ -109,6 +109,22 @@ export const Footer: React.FC<FooterProps> = () => {
                 </a>
               </li>
               <li>
+                <Link
+                  to="/demo"
+                  className="hover:text-[#2563EB] transition-colors font-medium text-[#0F172A]"
+                >
+                  Book a Free Demo
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/faq"
+                  className="hover:text-[#2563EB] transition-colors font-medium text-[#0F172A]"
+                >
+                  Frequently Asked Questions
+                </Link>
+              </li>
+              <li>
                 <a
                   href="/#security-privacy"
                   className="hover:text-[#2563EB] transition-colors"

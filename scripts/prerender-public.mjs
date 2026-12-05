@@ -33,7 +33,7 @@ function escapeJsonLd(data) {
   return JSON.stringify(data).replace(/</g, "\\u003c");
 }
 
-function buildHeadMarkup(routeSeo, structuredData) {
+function buildHeadMarkup(routeSeo, structuredData, siteNameSchema) {
   const title = escapeHtmlAttr(routeSeo.title);
   const description = escapeHtmlAttr(routeSeo.description);
   const keywords = routeSeo.keywords ? escapeHtmlAttr(routeSeo.keywords) : "";
@@ -65,6 +65,9 @@ function buildHeadMarkup(routeSeo, structuredData) {
     `<meta name="twitter:title" content="${title}" />`,
     `<meta name="twitter:description" content="${description}" />`,
     `<meta name="twitter:image" content="${ogImage}" />`,
+    siteNameSchema
+      ? `<script id="jsonld-website-schema" type="application/ld+json">${escapeJsonLd(siteNameSchema)}</script>`
+      : "",
     structuredData
       ? `<script id="jsonld-structured-data" type="application/ld+json">${escapeJsonLd(structuredData)}</script>`
       : "",
@@ -75,7 +78,7 @@ function buildHeadMarkup(routeSeo, structuredData) {
   return tags;
 }
 
-function injectHeadAndBody(templateHtml, routeSeo, structuredData, renderedHtml) {
+function injectHeadAndBody(templateHtml, routeSeo, structuredData, renderedHtml, siteNameSchema = null) {
   let html = templateHtml;
 
   // Strip template SEO/OG/Twitter/Canonical/Robots/Preload/JSON-LD tags to avoid duplicate head tags
@@ -88,10 +91,10 @@ function injectHeadAndBody(templateHtml, routeSeo, structuredData, renderedHtml)
     .replace(/<link\s+rel=["']preload["'][^>]*as=["']image["'][\s\S]*?>\s*/gi, "")
     .replace(/<meta\s+property=["']og:[^"']+["'][\s\S]*?>\s*/gi, "")
     .replace(/<meta\s+name=["']twitter:[^"']+["'][\s\S]*?>\s*/gi, "")
-    .replace(/<!--\s*Schema\.org JSON-LD[\s\S]*?-->\s*/gi, "")
+    .replace(/<!--\s*(?:Schema\.org JSON-LD|Google Site Name WebSite)[\s\S]*?-->\s*/gi, "")
     .replace(/<script[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>\s*/gi, "");
 
-  const headTags = buildHeadMarkup(routeSeo, structuredData);
+  const headTags = buildHeadMarkup(routeSeo, structuredData, siteNameSchema);
   html = html.replace(
     /<meta\s+name=["']viewport["'][^>]*>/i,
     (match) => `${match}\n  ${headTags}`
@@ -147,13 +150,25 @@ async function main() {
 
   const ssrEntryPath = path.join(SSR_OUT_DIR, "entry-prerender.js");
   const mod = await import(`${pathToFileURL(ssrEntryPath).href}?t=${Date.now()}`);
-  const { PUBLIC_INDEXABLE_ROUTES, getStructuredDataForPrerender, renderPublicRouteHtml } = mod;
+  const {
+    PUBLIC_INDEXABLE_ROUTES,
+    buildHomepageSiteNameSchema,
+    getStructuredDataForPrerender,
+    renderPublicRouteHtml,
+  } = mod;
 
   // 3. Render every indexable public marketing & legal route
   for (const routeSeo of PUBLIC_INDEXABLE_ROUTES) {
     const renderedHtml = renderPublicRouteHtml(routeSeo.path);
     const structuredData = getStructuredDataForPrerender(routeSeo.path);
-    const fullHtml = injectHeadAndBody(templateHtml, routeSeo, structuredData, renderedHtml);
+    const siteNameSchema = routeSeo.path === "/" ? buildHomepageSiteNameSchema() : null;
+    const fullHtml = injectHeadAndBody(
+      templateHtml,
+      routeSeo,
+      structuredData,
+      renderedHtml,
+      siteNameSchema
+    );
 
     if (routeSeo.path === "/") {
       fs.writeFileSync(path.join(DIST_DIR, "index.html"), fullHtml, "utf8");

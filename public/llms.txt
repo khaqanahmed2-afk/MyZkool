@@ -21,7 +21,9 @@
 - [School Website Builder India](https://myzkool.in/school-website-builder): Integrated multi-page school CMS, CBSE disclosure pages, and domain hosting.
 - [Pricing & Plans](https://myzkool.in/pricing): Basic (INR 999/month, up to 800 students), Pro (INR 1,799/month, up to 1,800 students), and Custom (1,800+ students). All plans exclude 18% GST, include a 14-day free trial, and offer 5% off on 6-month billing or 10% off on 12-month billing.
 - [About MyZkool](https://myzkool.in/about): Company mission, educational stakeholder pillars, and leadership team.
-- [Contact & Book Demo](https://myzkool.in/contact): Demo booking and onboarding support across India, including Lucknow and Ayodhya (Working hours: Saturday to Thursday, 10 AM-6 PM IST; Weekly holiday: Friday).
+- [Contact Us](https://myzkool.in/contact): Sales, onboarding support, and institutional inquiries across India, including Lucknow and Ayodhya (Working hours: Saturday to Thursday, 10 AM-6 PM IST; Weekly holiday: Friday).
+- [Book a Free Demo](https://myzkool.in/demo): Schedule a live walkthrough and 14-day free trial onboarding.
+- [Frequently Asked Questions](https://myzkool.in/faq): Clear answers on onboarding, pricing, Razorpay settlement, WhatsApp alerts, and student data privacy.
 
 ## Legal, Security and Compliance
 

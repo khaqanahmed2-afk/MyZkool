@@ -130,20 +130,45 @@ async function run() {
     assert.ok(html.includes('data-prerendered="true"'), `${routeSeo.path} missing prerendered marker`);
     assert.ok(!html.includes("vendor-supabase"), `${routeSeo.path} must not preload Supabase on initial HTML`);
 
-    // Validate Schema.org JSON-LD graph cleanly
+    // Validate Schema.org JSON-LD graph cleanly & Google Site Name WebSite block on homepage
     assert.ok(jsonLdRaw, `${routeSeo.path} missing JSON-LD`);
     const jsonLd = JSON.parse(jsonLdRaw!);
     const graphTypes = new Set((jsonLd["@graph"] || []).map((n: any) => n["@type"]));
     assert.ok(graphTypes.has("Organization"), `${routeSeo.path} JSON-LD missing Organization`);
-    assert.ok(graphTypes.has("WebSite"), `${routeSeo.path} JSON-LD missing WebSite`);
     assert.ok(graphTypes.has("BreadcrumbList"), `${routeSeo.path} JSON-LD missing BreadcrumbList`);
+
+    if (routeSeo.path === "/") {
+      assert.equal(title, "MyZkool – School Management ERP & Website Builder");
+      assert.equal(
+        description,
+        "Simplify school management with MyZkool. Manage admissions, fees, attendance, transport and school websites in one affordable ERP. Book a free demo."
+      );
+      const siteNameRaw = extractTagContent(
+        html,
+        /<script\s+id="jsonld-website-schema"\s+type="application\/ld\+json">([\s\S]*?)<\/script>/i
+      );
+      assert.ok(siteNameRaw, "Homepage missing Google Site Name WebSite JSON-LD");
+      const siteNameObj = JSON.parse(siteNameRaw!);
+      assert.equal(siteNameObj["@type"], "WebSite");
+      assert.equal(siteNameObj.name, "MyZkool");
+      assert.equal(siteNameObj.alternateName, "MyZkool ERP");
+      assert.equal(siteNameObj.url, "https://myzkool.in/");
+    } else {
+      assert.ok(graphTypes.has("WebSite"), `${routeSeo.path} JSON-LD missing WebSite`);
+    }
+
+    assert.ok(html.includes('href="/favicon-48x48.png"'), `${routeSeo.path} missing 48x48 favicon`);
+    assert.ok(html.includes('href="/apple-touch-icon.png"'), `${routeSeo.path} missing Apple touch icon`);
+    assert.ok(html.includes('href="/site.webmanifest"'), `${routeSeo.path} missing site.webmanifest link`);
+    assert.ok(html.includes('property="og:site_name" content="MyZkool"'), `${routeSeo.path} missing og:site_name`);
+
     if (routeSeo.includeSoftwareApp) {
       assert.ok(graphTypes.has("SoftwareApplication"), `${routeSeo.path} JSON-LD missing SoftwareApplication`);
     }
     assert.ok(!jsonLdRaw!.includes("aggregateRating"), "Must not emit unverified aggregateRating");
     assert.ok(!jsonLdRaw!.includes("reviewCount"), "Must not emit fabricated reviewCount");
   }
-  console.log(`  [PASS] 1. All ${PUBLIC_INDEXABLE_ROUTES.length} static pre-rendered HTML files verified (unique titles, descriptions, self-canonicals, single H1, valid JSON-LD)`);
+  console.log(`  [PASS] 1. All ${PUBLIC_INDEXABLE_ROUTES.length} static pre-rendered HTML files verified (Site Name WebSite JSON-LD, >=48px favicons, canonicals, single H1)`);
 
   // 2. Validate 404.html & app-shell.html noindex setup
   const html404 = fs.readFileSync(path.join(DIST_DIR, "404.html"), "utf8");
@@ -177,20 +202,20 @@ async function run() {
   assert.ok(!robotsTxt.includes("Allow: /register"), "robots.txt must not explicitly allow /register");
   console.log("  [PASS] 3. sitemap.xml and robots.txt validated");
 
-  // 4. Validate vercel.json redirects, cleanUrls, headers & SPA rewrites
+  // 4. Validate vercel.json redirects (both root / and /:path+), cleanUrls, headers & SPA rewrites
   const vercelCfg = JSON.parse(fs.readFileSync(path.join(process.cwd(), "vercel.json"), "utf8"));
   assert.equal(vercelCfg.cleanUrls, true);
   assert.equal(vercelCfg.trailingSlash, false);
-  const vercelAppRedirect = (vercelCfg.redirects || []).find(
-    (r: any) =>
-      r.has?.[0]?.value === "my-zkool.vercel.app" &&
-      r.destination === "https://myzkool.in/:path*"
-  );
-  assert.ok(vercelAppRedirect?.permanent === true, "vercel.json must redirect my-zkool.vercel.app -> https://myzkool.in permanently (308)");
-  const wwwRedirect = (vercelCfg.redirects || []).find(
-    (r: any) => r.has?.[0]?.value === "www.myzkool.in" && r.destination === "https://myzkool.in/:path*"
-  );
-  assert.ok(wwwRedirect?.permanent === true, "vercel.json must redirect www.myzkool.in -> https://myzkool.in permanently (308)");
+  for (const host of ["my-zkool.vercel.app", "www.myzkool.in"]) {
+    const rootRedir = (vercelCfg.redirects || []).find(
+      (r: any) => r.source === "/" && r.has?.[0]?.value === host && r.destination === "https://myzkool.in/"
+    );
+    const subRedir = (vercelCfg.redirects || []).find(
+      (r: any) => r.source === "/:path+" && r.has?.[0]?.value === host && r.destination === "https://myzkool.in/:path+"
+    );
+    assert.ok(rootRedir?.permanent === true, `vercel.json must redirect ${host}/ -> https://myzkool.in/ (308)`);
+    assert.ok(subRedir?.permanent === true, `vercel.json must redirect ${host}/:path+ -> https://myzkool.in/:path+ (308)`);
+  }
   const hasWildcardIndexRewrite = (vercelCfg.rewrites || []).some((r: any) => r.destination === "/index.html");
   assert.ok(!hasWildcardIndexRewrite, "vercel.json must not rewrite unknown URLs to /index.html (prevents Soft 404)");
   for (const routeSeo of PUBLIC_INDEXABLE_ROUTES) {
@@ -201,7 +226,7 @@ async function run() {
     const html = fs.readFileSync(filePath, "utf8");
     assert.ok(!html.includes("my-zkool.vercel.app"), `${routeSeo.path} static HTML must not reference my-zkool.vercel.app`);
   }
-  console.log("  [PASS] 4. vercel.json 308 redirects (vercel.app + www), cleanUrls, X-Robots-Tag, and clean canonical HTML verified");
+  console.log("  [PASS] 4. vercel.json root+subpath 308 redirects (vercel.app + www), cleanUrls, X-Robots-Tag, and clean canonical HTML verified");
 
   // 5. Boot real compiled dist/server.cjs and verify HTTP status codes & headers
   const port = await getFreePort();
@@ -224,16 +249,32 @@ async function run() {
       assert.ok(/<h1[\s>]/i.test(html), `Live HTTP response missing <h1> for ${routeSeo.path}`);
     }
 
-    // 308 redirects preserving path & query parameters for my-zkool.vercel.app & www.myzkool.in
+    // 308 redirects preserving path & query parameters for my-zkool.vercel.app & www.myzkool.in (both root / and subpaths)
+    const vercelRootRes = await rawHttpGet(`${baseUrl}/`, { Host: "my-zkool.vercel.app" });
+    assert.equal(vercelRootRes.status, 308);
+    assert.equal(vercelRootRes.headers.location, "https://myzkool.in/");
+
     const vercelRedirectRes = await rawHttpGet(`${baseUrl}/features?utm_source=google&ref=seo`, {
       Host: "my-zkool.vercel.app",
     });
     assert.equal(vercelRedirectRes.status, 308);
     assert.equal(vercelRedirectRes.headers.location, "https://myzkool.in/features?utm_source=google&ref=seo");
 
+    const wwwRootRes = await rawHttpGet(`${baseUrl}/`, { Host: "www.myzkool.in" });
+    assert.equal(wwwRootRes.status, 308);
+    assert.equal(wwwRootRes.headers.location, "https://myzkool.in/");
+
     const wwwRes = await rawHttpGet(`${baseUrl}/pricing?plan=pro`, { Host: "www.myzkool.in" });
     assert.equal(wwwRes.status, 308);
     assert.equal(wwwRes.headers.location, "https://myzkool.in/pricing?plan=pro");
+
+    // Branded favicon (>=48px) and manifest served cleanly
+    const resManifest = await fetch(`${baseUrl}/site.webmanifest`);
+    assert.equal(resManifest.status, 200);
+    assert.ok((resManifest.headers.get("content-type") || "").includes("manifest+json"));
+    const resFavicon48 = await fetch(`${baseUrl}/favicon-48x48.png`);
+    assert.equal(resFavicon48.status, 200);
+    assert.equal(resFavicon48.headers.get("content-type"), "image/png");
 
     // Preview deployments (*.vercel.app except my-zkool.vercel.app) are preserved without redirect
     const previewRes = await rawHttpGet(`${baseUrl}/`, { Host: "my-zkool-git-main-team.vercel.app" });

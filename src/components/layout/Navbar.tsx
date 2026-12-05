@@ -160,10 +160,17 @@ const RESOURCES_LINKS: DropdownLinkItem[] = [
     icon: MessageSquare,
   },
   {
+    label: "Book a Free Demo",
+    desc: "Schedule a live ERP & website walkthrough for your school",
+    href: "/demo",
+    isRoute: true,
+    icon: Sparkles,
+  },
+  {
     label: "Frequently Asked Questions",
     desc: "Clear answers for principals & school trustees",
-    href: "/#faq",
-    targetId: "faq",
+    href: "/faq",
+    isRoute: true,
     icon: HelpCircle,
   },
   {

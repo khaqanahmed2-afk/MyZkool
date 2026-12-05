@@ -5,12 +5,15 @@ Allow: /school-website-builder
 Allow: /pricing
 Allow: /about
 Allow: /contact
+Allow: /demo
+Allow: /faq
 Allow: /privacy-policy
 Allow: /terms-of-service
 Allow: /refund-policy
 Allow: /grievance-officer
 Allow: /llms.txt
 Allow: /sitemap.xml
+Allow: /site.webmanifest
 
 # Disallow private dashboards, internal admin portals, onboarding, verification, payment links, and APIs
 # Note: Authentication pages (/login, /register) carry X-Robots-Tag & meta noindex, nofollow directives

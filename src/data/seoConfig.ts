@@ -82,6 +82,16 @@ export function buildOrganizationSchema(): Record<string, unknown> {
   };
 }
 
+export function buildHomepageSiteNameSchema(): Record<string, unknown> {
+  return {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: "MyZkool",
+    alternateName: "MyZkool ERP",
+    url: `${SITE_URL}/`,
+  };
+}
+
 export function buildWebSiteSchema(): Record<string, unknown> {
   return {
     "@type": "WebSite",
@@ -160,9 +170,9 @@ export function buildBreadcrumbSchema(items: BreadcrumbItem[]): Record<string, u
 export const PUBLIC_ROUTE_SEO_MAP: Record<string, PublicRouteSeo> = {
   "/": {
     path: "/",
-    title: "MyZkool ERP | Affordable School Management Software & Website Builder India",
+    title: "MyZkool – School Management ERP & Website Builder",
     description:
-      "MyZkool combines school management ERP software and a built-in school website builder for Indian K-12 schools. Fee management, admissions, attendance & WhatsApp updates across India, including Lucknow and Ayodhya.",
+      "Simplify school management with MyZkool. Manage admissions, fees, attendance, transport and school websites in one affordable ERP. Book a free demo.",
     keywords:
       "MyZkool, MyZkool ERP, School management software India, Affordable school ERP, School website builder India, School fee management software, School ERP software in Lucknow and Ayodhya",
     canonical: `${SITE_URL}/`,
@@ -261,6 +271,41 @@ export const PUBLIC_ROUTE_SEO_MAP: Record<string, PublicRouteSeo> = {
     ],
     pageType: "ContactPage",
   },
+  "/demo": {
+    path: "/demo",
+    title: "Book a Free Demo | MyZkool School Management ERP & Website Builder",
+    description:
+      "Schedule a free live demo of MyZkool School ERP and Website Builder. See student admissions, Razorpay fee links, QR attendance, and WhatsApp alerts in action.",
+    keywords:
+      "Book MyZkool demo, School ERP demo India, Free school software demo, MyZkool onboarding",
+    canonical: `${SITE_URL}/demo`,
+    changefreq: "weekly",
+    priority: "0.8",
+    ogType: "website",
+    breadcrumbs: [
+      { name: "Home", path: "/" },
+      { name: "Book a Free Demo", path: "/demo" },
+    ],
+    pageType: "WebPage",
+    includeSoftwareApp: true,
+  },
+  "/faq": {
+    path: "/faq",
+    title: "Frequently Asked Questions | MyZkool School Management ERP",
+    description:
+      "Answers to common questions about MyZkool pricing plans, 14-day trial, Razorpay fee collections, Excel data migration, WhatsApp parent notices, and security.",
+    keywords:
+      "MyZkool FAQ, School ERP questions India, Affordable school ERP pricing FAQ, MyZkool support",
+    canonical: `${SITE_URL}/faq`,
+    changefreq: "monthly",
+    priority: "0.7",
+    ogType: "website",
+    breadcrumbs: [
+      { name: "Home", path: "/" },
+      { name: "FAQ", path: "/faq" },
+    ],
+    pageType: "WebPage",
+  },
   "/privacy-policy": {
     path: "/privacy-policy",
     title: "Privacy Policy | MyZkool School Management ERP & Website Platform",
@@ -338,14 +383,16 @@ export function buildStructuredDataGraphForRoute(
   const meta = PUBLIC_ROUTE_SEO_MAP[routePath] || PUBLIC_ROUTE_SEO_MAP["/"];
   const graph: Array<Record<string, unknown>> = [
     buildOrganizationSchema(),
-    buildWebSiteSchema(),
+    ...(routePath === "/" ? [] : [buildWebSiteSchema()]),
     {
       "@type": meta.pageType,
       "@id": `${meta.canonical}#webpage`,
       url: meta.canonical,
       name: meta.title,
       description: meta.description,
-      isPartOf: { "@id": `${SITE_URL}/#website` },
+      ...(routePath === "/"
+        ? { isPartOf: { "@type": "WebSite", name: "MyZkool", url: `${SITE_URL}/` } }
+        : { isPartOf: { "@id": `${SITE_URL}/#website` } }),
       about: { "@id": `${SITE_URL}/#organization` },
       inLanguage: "en-IN",
     },

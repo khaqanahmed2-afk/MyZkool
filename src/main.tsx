@@ -23,6 +23,8 @@ async function preloadCurrentPublicChunk() {
     "/pricing": () => import("./pages/public/PricingPage"),
     "/about": () => import("./pages/AboutPage"),
     "/contact": () => import("./pages/public/ContactPage"),
+    "/demo": () => import("./pages/public/BookDemoPage"),
+    "/faq": () => import("./pages/public/FaqPage"),
     "/privacy-policy": () => import("./pages/legal/PrivacyPolicyPage"),
     "/terms-of-service": () => import("./pages/legal/TermsOfServicePage"),
     "/refund-policy": () => import("./pages/legal/RefundPolicyPage"),
