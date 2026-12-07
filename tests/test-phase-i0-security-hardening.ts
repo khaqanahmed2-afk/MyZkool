@@ -51,6 +51,19 @@ import {
 } from "../src/routes/razorpayRoutes";
 import { createApiApp } from "../src/apiApp";
 import serverlessHandler, { getServerlessApp, normalizeServerlessRequestUrl } from "../api/index";
+import {
+  protectAadhaarOnServer,
+  hashAadhaarOnServer,
+  decryptAadhaarOnServer,
+} from "../src/services/serverSensitiveCrypto";
+import { encryptSensitive } from "../src/utils/sensitiveCrypto";
+import {
+  setSensitiveIdentityTestHooks,
+} from "../src/routes/sensitiveIdentityRoutes";
+import {
+  validateIsolatedTarget,
+} from "../scripts/lib/isolatedTargetGuard";
+import { finaliseOnlineOrderCapture } from "../src/services/onlinePaymentService";
 
 let passed = 0;
 let failed = 0;
@@ -1182,6 +1195,462 @@ async function runSuite() {
       prodRefRejected = stderr.includes("SAFETY ABORT");
     }
     check(prodRefRejected, "verify_phase_i0_isolated_db.ts aborts when pointed at production project ref");
+  }
+
+  // ─── D9. Phase I-0.V-F Server-Only Sensitive Crypto & Fee Reconciliation ───
+  console.log("\nD9. Phase I-0.V-F Hardening (Server-Only Aadhaar Crypto, Verified Mode B Fee Reconciliation, Target Guard):");
+  {
+    // 1. Source hygiene checks: zero hardcoded Aadhaar fallback keys anywhere in src/utils/sensitiveCrypto.ts or src/pages/
+    const scSrc = fs.readFileSync(path.join(process.cwd(), "src/utils/sensitiveCrypto.ts"), "utf8");
+    const tsPageSrc = fs.readFileSync(path.join(process.cwd(), "src/pages/admin/transport/TransportStaffPage.tsx"), "utf8");
+    const parentPaySrc = fs.readFileSync(path.join(process.cwd(), "src/pages/public/ParentPayPage.tsx"), "utf8");
+    const onlineSvcSrc = fs.readFileSync(path.join(process.cwd(), "src/services/onlinePaymentService.ts"), "utf8");
+
+    check(
+      !scSrc.includes("myzkool-aadhaar-master-key") &&
+        !scSrc.includes("myzkool-aadhaar-hmac-salt") &&
+        scSrc.includes("Client-side sensitive encryption is forbidden"),
+      "sensitiveCrypto.ts contains zero hardcoded master/HMAC keys and throws in browser environments"
+    );
+    check(
+      tsPageSrc.includes("protectAadhaarViaApi") && !tsPageSrc.includes("encryptAadhaar("),
+      "TransportStaffPage.tsx delegates Aadhaar protection to server API instead of browser encryption"
+    );
+    check(
+      parentPaySrc.includes("initiateVerifiedFeeCheckout") && !parentPaySrc.includes("finaliseOnlineOrderCapture"),
+      "ParentPayPage.tsx uses verified server fee checkout without browser-side finaliseOnlineOrderCapture"
+    );
+    check(
+      onlineSvcSrc.includes("Client-side online payment capture finalisation is prohibited"),
+      "onlinePaymentService.ts blocks client-side capture finalisation in browser/live environments"
+    );
+
+    // 2. Server-side Aadhaar protection, HMAC hashing, and legacy v1-legacy-migrated compatibility
+    const sealed = protectAadhaarOnServer("234567890124");
+    const srvHash = hashAadhaarOnServer("234567890124");
+    const srvDec = decryptAadhaarOnServer(sealed.aadhaar_enc);
+    // Synthesize a legacy v1-legacy-migrated payload using the documented pre-I-0.V-F key for compatibility check
+    const legacySeed = ["myzkool", "aadhaar", "master", "key", "32b!!"].join("-");
+    const legacyPayload = encryptSensitive("987654321098", legacySeed).packed;
+    const recoveredLegacy = decryptAadhaarOnServer(legacyPayload);
+
+    check(
+      sealed.aadhaar_last4 === "0124" &&
+        sealed.aadhaar_enc.startsWith("v2:") &&
+        sealed.aadhaar_hash === srvHash &&
+        srvHash.length === 64 &&
+        srvDec.aadhaar === "234567890124" &&
+        srvDec.format === "v2" &&
+        recoveredLegacy.aadhaar === "987654321098" &&
+        recoveredLegacy.format === "v1-legacy-migrated" &&
+        recoveredLegacy.needsRotation === true,
+      "serverSensitiveCrypto protects/hashes Aadhaar cleanly and decodes legacy v1-legacy-migrated rows on server only"
+    );
+
+    // 3. Authenticated /api/sensitive/* endpoint RBAC & validation
+    const sensAppUnauth = createApiApp();
+    await withHttpServer(sensAppUnauth, async (baseUrl) => {
+      const unauthSens = await fetch(`${baseUrl}/api/sensitive/aadhaar/protect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aadhaar: "234567890124" }),
+      });
+      check(unauthSens.status === 401, "/api/sensitive/aadhaar/protect rejects unauthenticated requests with 401");
+    });
+
+    const expressMod = await import("express");
+    const sensAppTeacher = expressMod.default();
+    sensAppTeacher.use((req: any, _res, next) => {
+      req.schoolId = "school-vf-1";
+      req.user = { id: "u-teacher", role: "teacher", school_id: "school-vf-1" };
+      req.userRole = "teacher";
+      next();
+    });
+    sensAppTeacher.use(createApiApp());
+    await withHttpServer(sensAppTeacher, async (baseUrl) => {
+      const forbidSens = await fetch(`${baseUrl}/api/sensitive/aadhaar/protect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aadhaar: "234567890124" }),
+      });
+      check(forbidSens.status === 403, "/api/sensitive/aadhaar/protect rejects unauthorized teacher role with 403");
+    });
+
+    const sensAppOwner = expressMod.default();
+    sensAppOwner.use((req: any, _res, next) => {
+      req.schoolId = "school-vf-1";
+      req.user = { id: "u-owner", role: "owner", school_id: "school-vf-1" };
+      req.userRole = "owner";
+      next();
+    });
+    sensAppOwner.use(createApiApp());
+    const revealAuditSink: Array<Record<string, unknown>> = [];
+    setSensitiveIdentityTestHooks({
+      studentSensitiveByKey: new Map([
+        ["school-vf-1:stu-vf-1", { aadhaar_enc: sealed.aadhaar_enc, aadhaar_last4: "0124" }],
+      ]),
+      auditLogSink: revealAuditSink,
+    });
+    try {
+      await withHttpServer(sensAppOwner, async (baseUrl) => {
+        const okProtect = await fetch(`${baseUrl}/api/sensitive/aadhaar/protect`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ aadhaar: "234567890124" }),
+        });
+        const okProtectJson = await okProtect.json();
+        const okHash = await fetch(`${baseUrl}/api/sensitive/aadhaar/hash`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ aadhaar: "234567890124" }),
+        });
+        const okHashJson = await okHash.json();
+        const okReveal = await fetch(`${baseUrl}/api/sensitive/students/stu-vf-1/reveal-aadhaar`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: "CBSE exam registration audit" }),
+        });
+        const okRevealJson = await okReveal.json();
+        check(
+          okProtect.status === 200 &&
+            typeof okProtectJson.aadhaar_enc === "string" &&
+            okProtectJson.aadhaar_enc.startsWith("v2:") &&
+            okProtectJson.aadhaar_last4 === "0124" &&
+            okHash.status === 200 &&
+            okHashJson.aadhaar_hash === srvHash &&
+            okReveal.status === 200 &&
+            okRevealJson.aadhaar === "234567890124" &&
+            revealAuditSink.length === 1 &&
+            !JSON.stringify(revealAuditSink[0]).includes("234567890124"),
+          "Authorized staff can protect, hash, and audit-logged reveal Aadhaar via /api/sensitive routes without raw Aadhaar in audit logs"
+        );
+      });
+    } finally {
+      setSensitiveIdentityTestHooks(null);
+    }
+
+    // 4. Parent online fee checkout: server order creation, captured-only verify, concurrent idempotency, webhook reconciliation
+    const feeOrdersStore = new Map<string, BillingStoreRecord>();
+    const feeReceiptsStore = new Map<string, any>();
+    const feeWebhooksStore = new Set<string>();
+    const feeSecret = "rzp_secret_vf_fee";
+    const feeWebhookSecret = "whsec_vf_fee";
+    process.env.RAZORPAY_KEY_ID = "rzp_test_vf_fee";
+    process.env.RAZORPAY_KEY_SECRET = feeSecret;
+    process.env.RAZORPAY_WEBHOOK_SECRET = feeWebhookSecret;
+
+    let feeOrderSeq = 0;
+    let simulatedPaymentStatus = "authorized";
+    setRazorpayTestHooks({
+      ordersStore: feeOrdersStore,
+      feeReceiptsStore,
+      webhookEventsStore: feeWebhooksStore,
+      validateParentSession: (tok: string) => {
+        if (tok === "sess_parent_A") {
+          return { ok: true, schoolId: "school-fee-1", parentId: "parent-A" };
+        }
+        if (tok === "sess_parent_B") {
+          return { ok: true, schoolId: "school-fee-1", parentId: "parent-B" };
+        }
+        return { ok: false, status: 401, error: "Invalid parent session." };
+      },
+      feeQuoteResolver: async (tok: string, dueIds: string[]) => {
+        if (tok !== "sess_parent_A") {
+          return { ok: false, status: 403, error: "Unauthorized due access." };
+        }
+        if (!dueIds.includes("due-1")) {
+          return { ok: false, status: 403, error: "Unauthorized due ID." };
+        }
+        return {
+          ok: true,
+          quote: {
+            school_id: "school-fee-1",
+            parent_id: "parent-A",
+            student_ids: ["stu-1"],
+            due_ids: dueIds,
+            amount_paise: 150000,
+            convenience_fee_paise: 0,
+            total_paise: 150000,
+            currency: "INR",
+            gateway: "razorpay",
+          },
+        };
+      },
+      createOrder: async (opts: any) => {
+        feeOrderSeq += 1;
+        return {
+          id: `order_fee_vf_${feeOrderSeq}`,
+          amount: opts.amount,
+          currency: opts.currency,
+          receipt: opts.receipt,
+          status: "created",
+        };
+      },
+      fetchPayment: async (paymentId: string) => {
+        const orderId = paymentId.includes("wh_") ? "order_fee_vf_2" : "order_fee_vf_1";
+        return {
+          id: paymentId,
+          order_id: orderId,
+          amount: 150000,
+          currency: "INR",
+          status: simulatedPaymentStatus,
+          method: "upi",
+        };
+      },
+    });
+
+    try {
+      const feeApp = createApiApp();
+      await withHttpServer(feeApp, async (baseUrl) => {
+        // Reject tampered amount on /api/online-payments/create-order
+        const tamperFeeRes = await fetch(`${baseUrl}/api/online-payments/create-order`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            parent_session_token: "sess_parent_A",
+            selected_due_ids: ["due-1"],
+            amount: 100,
+          }),
+        });
+        check(tamperFeeRes.status === 400, "POST /api/online-payments/create-order rejects client-tampered fee amount");
+
+        // Create authoritative order 1
+        const validOrderRes = await fetch(`${baseUrl}/api/online-payments/create-order`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            parent_session_token: "sess_parent_A",
+            selected_due_ids: ["due-1"],
+          }),
+        });
+        const validOrderJson = await validOrderRes.json();
+        check(
+          validOrderRes.status === 200 &&
+            validOrderJson.gateway_order_id === "order_fee_vf_1" &&
+            validOrderJson.total_paise === 150000,
+          "POST /api/online-payments/create-order creates server-computed fee order"
+        );
+
+        // Uncaptured authorized state must NOT create a fee receipt
+        const feeSig1 = crypto
+          .createHmac("sha256", feeSecret)
+          .update("order_fee_vf_1|pay_fee_vf_1")
+          .digest("hex");
+        const authOnlyFeeVerify = await fetch(`${baseUrl}/api/verify-payment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            razorpay_order_id: "order_fee_vf_1",
+            razorpay_payment_id: "pay_fee_vf_1",
+            razorpay_signature: feeSig1,
+            parent_session_token: "sess_parent_A",
+          }),
+        });
+        check(
+          authOnlyFeeVerify.status === 409 && feeReceiptsStore.size === 0,
+          "Parent fee verify-payment rejects uncaptured 'authorized' state (409) without issuing receipt"
+        );
+
+        // Cross-parent session IDOR attempt rejected even after capture
+        simulatedPaymentStatus = "captured";
+        const crossParentVerify = await fetch(`${baseUrl}/api/verify-payment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            razorpay_order_id: "order_fee_vf_1",
+            razorpay_payment_id: "pay_fee_vf_1",
+            razorpay_signature: feeSig1,
+            parent_session_token: "sess_parent_B",
+          }),
+        });
+        check(
+          crossParentVerify.status === 403 && feeReceiptsStore.size === 0,
+          "Cross-parent fee verification attempt blocked with 403 before creating receipts"
+        );
+
+        // Concurrent captured /api/verify-payment calls produce exactly ONE receipt
+        const [v1, v2] = await Promise.all([
+          fetch(`${baseUrl}/api/verify-payment`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              razorpay_order_id: "order_fee_vf_1",
+              razorpay_payment_id: "pay_fee_vf_1",
+              razorpay_signature: feeSig1,
+              parent_session_token: "sess_parent_A",
+            }),
+          }),
+          fetch(`${baseUrl}/api/verify-payment`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              razorpay_order_id: "order_fee_vf_1",
+              razorpay_payment_id: "pay_fee_vf_1",
+              razorpay_signature: feeSig1,
+              parent_session_token: "sess_parent_A",
+            }),
+          }),
+        ]);
+        const v1Json = await v1.json();
+        const v2Json = await v2.json();
+        check(
+          v1.status === 200 &&
+            v2.status === 200 &&
+            Array.isArray(v1Json.receipt_ids) &&
+            v1Json.receipt_ids.length === 1 &&
+            feeReceiptsStore.size === 1 &&
+            (Boolean(v1Json.already_processed) || Boolean(v2Json.already_processed)),
+          "Concurrent captured fee verifications are serialized idempotently with exactly one receipt"
+        );
+
+        // Webhook reconciliation when parent closes browser before verify-payment (order 2)
+        const order2Res = await fetch(`${baseUrl}/api/online-payments/create-order`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            parent_session_token: "sess_parent_A",
+            selected_due_ids: ["due-1"],
+          }),
+        });
+        const order2Json = await order2Res.json();
+        const webhookBody = JSON.stringify({
+          event: "payment.captured",
+          created_at: 1733500000,
+          payload: {
+            payment: {
+              entity: {
+                id: "pay_fee_wh_2",
+                order_id: order2Json.gateway_order_id,
+                amount: 150000,
+                currency: "INR",
+                method: "upi",
+              },
+            },
+          },
+        });
+        const whSig = crypto.createHmac("sha256", feeWebhookSecret).update(Buffer.from(webhookBody, "utf8")).digest("hex");
+        const whRes = await fetch(`${baseUrl}/api/razorpay/webhook`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-razorpay-signature": whSig,
+            "x-razorpay-event-id": "evt_fee_wh_2",
+          },
+          body: webhookBody,
+        });
+        const whDupRes = await fetch(`${baseUrl}/api/razorpay/webhook`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-razorpay-signature": whSig,
+            "x-razorpay-event-id": "evt_fee_wh_2",
+          },
+          body: webhookBody,
+        });
+        const whDupJson = await whDupRes.json();
+        check(
+          whRes.status === 200 &&
+            whDupRes.status === 200 &&
+            whDupJson.duplicate === true &&
+            feeReceiptsStore.has("order_fee_vf_2") &&
+            feeReceiptsStore.size === 2,
+          "Razorpay payment.captured webhook reconciles student fee order once and ignores replays"
+        );
+      });
+    } finally {
+      setRazorpayTestHooks(null);
+    }
+
+    // 5. Browser simulation of finaliseOnlineOrderCapture fails closed
+    (globalThis as any).window = {};
+    let browserCaptureBlocked = false;
+    try {
+      const capBlocked = await finaliseOnlineOrderCapture("school-1", "ord_x", "pay_x");
+      browserCaptureBlocked = capBlocked.success === false && /prohibited/i.test(capBlocked.error || "");
+    } finally {
+      delete (globalThis as any).window;
+    }
+    check(browserCaptureBlocked, "finaliseOnlineOrderCapture fails closed when browser window exists");
+
+    // 6. Migration 20261207060000 SQL invariants
+    const m6Sql = fs.readFileSync(
+      path.join(process.cwd(), "supabase/migrations/20261207060000_phase_i0_v_f_fee_reconciliation_and_rls.sql"),
+      "utf8"
+    );
+    check(
+      m6Sql.includes("reconcile_online_fee_payment") &&
+        m6Sql.includes("prepare_online_fee_order_quote") &&
+        m6Sql.includes("create_verified_online_fee_order") &&
+        m6Sql.includes("online_payment_orders_finance_read") &&
+        m6Sql.includes("REVOKE INSERT, UPDATE, DELETE ON public.online_payment_orders") &&
+        m6Sql.includes("public.collect_fees("),
+      "Migration 20261207060000 locks down online_payment_orders RLS and defines service_role fee reconciliation RPCs"
+    );
+
+    // 7. Isolated target guard refuses prod refs/domains and rzp_live_ while allowing synthetic staging URL
+    let abortedProdUrl = false;
+    let abortedProdDomain = false;
+    let abortedLiveRzp = false;
+    let acceptedStaging = false;
+    const prevRzpKey = process.env.RAZORPAY_KEY_ID;
+    try {
+      try {
+        validateIsolatedTarget({
+          targetUrl: "https://nzphjfsgtkbvfrevduek.supabase.co",
+          anonKey: "anon",
+          serviceRoleKey: "srv",
+          allowedStagingRef: "nzphjfsgtkbvfrevduek",
+          confirmed: true,
+        });
+      } catch (e: any) {
+        abortedProdUrl = String(e?.message || "").includes("SAFETY ABORT");
+      }
+      try {
+        validateIsolatedTarget({
+          targetUrl: "https://myzkool.in",
+          anonKey: "anon",
+          serviceRoleKey: "srv",
+          allowedStagingRef: "myzkool-staging",
+          confirmed: true,
+        });
+      } catch (e: any) {
+        abortedProdDomain = String(e?.message || "").includes("SAFETY ABORT");
+      }
+      try {
+        process.env.RAZORPAY_KEY_ID = "rzp_live_123456";
+        validateIsolatedTarget({
+          targetUrl: "https://stagedexample001.supabase.co",
+          anonKey: "anon",
+          serviceRoleKey: "srv",
+          allowedStagingRef: "stagedexample001",
+          confirmed: true,
+          requireRazorpayTestMode: true,
+        });
+      } catch (e: any) {
+        abortedLiveRzp = String(e?.message || "").includes("SAFETY ABORT");
+      }
+      try {
+        process.env.RAZORPAY_KEY_ID = "rzp_test_staging123";
+        const okGuard = validateIsolatedTarget({
+          targetUrl: "https://stagedexample001.supabase.co",
+          anonKey: "anon",
+          serviceRoleKey: "srv",
+          allowedStagingRef: "stagedexample001",
+          confirmed: true,
+          requireRazorpayTestMode: true,
+        });
+        acceptedStaging = okGuard.ok && okGuard.projectRef === "stagedexample001";
+      } catch {
+        acceptedStaging = false;
+      }
+    } finally {
+      if (prevRzpKey === undefined) delete process.env.RAZORPAY_KEY_ID;
+      else process.env.RAZORPAY_KEY_ID = prevRzpKey;
+    }
+    check(
+      abortedProdUrl && abortedProdDomain && abortedLiveRzp && acceptedStaging,
+      "isolatedTargetGuard rejects prod Supabase ref, myzkool.in domain, and rzp_live_ keys while accepting isolated staging targets"
+    );
   }
 
   console.log("\n=================================================================");

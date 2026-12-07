@@ -96,7 +96,11 @@ async function main() {
       preferred_hospital: "Apollo Hospital",
     },
     step7_transport: { opt_in: false },
-    step8_fee: { fee_structure_id: "", previous_year_balance_rupees: 4500 },
+    step8_fee: {
+      fee_structure_id: "",
+      previous_year_balance_rupees: 4500,
+      previous_academic_year_label: "2025-2026",
+    },
   };
 
   // 1. Draft save & reload

@@ -27,14 +27,7 @@
 import { createClient } from "@supabase/supabase-js";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-
-const KNOWN_PRODUCTION_PROJECT_REFS = new Set(["nzphjfsgtkbvfrevduek"]);
-const KNOWN_PRODUCTION_HOSTS = new Set([
-  "nzphjfsgtkbvfrevduek.supabase.co",
-  "db.nzphjfsgtkbvfrevduek.supabase.co",
-  "myzkool.in",
-  "www.myzkool.in",
-]);
+import { validateIsolatedTarget } from "./lib/isolatedTargetGuard";
 
 const isolatedUrl = process.env.MYZKOOL_ISOLATED_SUPABASE_URL?.trim();
 const isolatedAnonKey = process.env.MYZKOOL_ISOLATED_SUPABASE_ANON_KEY?.trim();
@@ -42,68 +35,25 @@ const isolatedServiceKey = process.env.MYZKOOL_ISOLATED_SUPABASE_SERVICE_ROLE_KE
 const allowedStagingRef = process.env.MYZKOOL_ALLOWED_STAGING_PROJECT_REF?.trim().toLowerCase();
 const confirmed = process.env.MYZKOOL_ISOLATED_ENV_CONFIRMED === "true";
 
-function verifyTargetIdentity(): { ok: true; targetType: string; host: string } | { ok: false; reason: string } {
-  if (!isolatedUrl || !isolatedAnonKey || !isolatedServiceKey || !confirmed) {
-    return {
-      ok: false,
-      reason:
-        "[BLOCKED] Isolated Supabase verification requires MYZKOOL_ISOLATED_SUPABASE_URL, " +
-        "MYZKOOL_ISOLATED_SUPABASE_ANON_KEY, MYZKOOL_ISOLATED_SUPABASE_SERVICE_ROLE_KEY, " +
-        "and MYZKOOL_ISOLATED_ENV_CONFIRMED=true. Skipping live DB checks.",
-    };
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(isolatedUrl);
-  } catch {
-    return { ok: false, reason: "[BLOCKED] MYZKOOL_ISOLATED_SUPABASE_URL is not a valid URL." };
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  for (const prodRef of KNOWN_PRODUCTION_PROJECT_REFS) {
-    if (host.includes(prodRef) || isolatedUrl.toLowerCase().includes(prodRef)) {
-      throw new Error(`SAFETY ABORT: Target URL references protected production Supabase project '${prodRef}'.`);
-    }
-  }
-  if (KNOWN_PRODUCTION_HOSTS.has(host)) {
-    throw new Error(`SAFETY ABORT: Host '${host}' is a protected production endpoint.`);
-  }
-
-  const prodEnvUrl = process.env.VITE_SUPABASE_URL?.trim();
-  if (prodEnvUrl && prodEnvUrl === isolatedUrl) {
-    throw new Error("SAFETY ABORT: MYZKOOL_ISOLATED_SUPABASE_URL matches configured VITE_SUPABASE_URL.");
-  }
-
-  const isLocal = host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "host.docker.internal";
-  if (isLocal) {
-    return { ok: true, targetType: "local-supabase", host };
-  }
-
-  if (!allowedStagingRef || KNOWN_PRODUCTION_PROJECT_REFS.has(allowedStagingRef)) {
-    return {
-      ok: false,
-      reason:
-        "[BLOCKED] Non-local isolated targets require explicit MYZKOOL_ALLOWED_STAGING_PROJECT_REF matching the staging host.",
-    };
-  }
-
-  if (host !== `${allowedStagingRef}.supabase.co` && !host.startsWith(`${allowedStagingRef}.`)) {
-    throw new Error(
-      `SAFETY ABORT: Target host '${host}' does not match MYZKOOL_ALLOWED_STAGING_PROJECT_REF='${allowedStagingRef}'.`
-    );
-  }
-
-  return { ok: true, targetType: "staging-supabase", host };
-}
-
 async function main(): Promise<void> {
-  const target = verifyTargetIdentity();
+  const target = validateIsolatedTarget({
+    targetUrl: isolatedUrl,
+    anonKey: isolatedAnonKey,
+    serviceRoleKey: isolatedServiceKey,
+    allowedStagingRef,
+    confirmed,
+    operationName: "Phase I-0 isolated DB suite",
+    requireRazorpayTestMode: true,
+  });
   if ("reason" in target) {
     console.log((target as { ok: false; reason: string }).reason);
     process.exit(0);
   }
-  const verifiedTarget = target as { ok: true; targetType: string; host: string };
+  const verifiedTarget = target as {
+    ok: true;
+    targetType: string;
+    host: string;
+  };
 
   console.log(`Target identity verified (${verifiedTarget.targetType}: ${verifiedTarget.host}). Starting Phase I-0.V live DB suite...`);
 

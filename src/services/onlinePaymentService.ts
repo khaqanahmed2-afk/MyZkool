@@ -500,6 +500,31 @@ export async function createOnlinePaymentOrder(
     return { success: false, error: "Please select at least one fee due to proceed." };
   }
 
+  // SECURITY HARDENING (Phase I-0.V-F): When Supabase or browser runtime is active,
+  // direct browser/DB order inserts are disabled. Delegate strictly to server API.
+  if (isSupabaseConfigured || typeof window !== "undefined") {
+    try {
+      const res = await fetch("/api/online-payments/create-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          parent_session_token: sessionToken,
+          selected_due_ids: selectedDueIds,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        return { success: false, error: json?.error || `Server order creation failed (${res.status}).` };
+      }
+      return json;
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || "Server online payment order creation is required.",
+      };
+    }
+  }
+
   // 1. Validate session
   const ctxRes = await getParentPayContext(sessionToken);
   if (!ctxRes.success || !ctxRes.context) {
@@ -587,7 +612,10 @@ export async function createOnlinePaymentOrder(
   };
 
   if (isSupabaseConfigured) {
-    await supabase.from("online_payment_orders").insert(orderRecord);
+    return {
+      success: false,
+      error: "Direct client-side online_payment_orders DB writes are prohibited.",
+    };
   }
 
   const allOrders = lsGet<OnlinePaymentOrder>(`myzkool_online_orders_${schoolId}`);
@@ -611,7 +639,19 @@ export async function finaliseOnlineOrderCapture(
   gatewayPaymentId: string,
   gatewaySignature?: string
 ): Promise<{ success: boolean; receipt_ids: string[]; error?: string }> {
-  // Retrieve order
+  // SECURITY HARDENING (Phase I-0.V-F): Client-side online payment capture & receipt creation
+  // is strictly prohibited in live/browser runtimes. Only POST /api/verify-payment or
+  // Razorpay webhooks -> reconcile_online_fee_payment RPC may finalise captures.
+  if (isSupabaseConfigured || typeof window !== "undefined") {
+    return {
+      success: false,
+      receipt_ids: [],
+      error:
+        "Client-side online payment capture finalisation is prohibited. Capture reconciliation runs strictly server-side via /api/verify-payment or Razorpay webhooks.",
+    };
+  }
+
+  // Retrieve order (offline Node sandbox tests only)
   const orders = lsGet<OnlinePaymentOrder>(`myzkool_online_orders_${schoolId}`);
   const orderIndex = orders.findIndex((o) => o.gateway_order_id === gatewayOrderId);
 
@@ -728,21 +768,6 @@ export async function finaliseOnlineOrderCapture(
 
   orders[orderIndex] = order;
   lsSet(`myzkool_online_orders_${schoolId}`, orders);
-
-  if (isSupabaseConfigured) {
-    await supabase
-      .from("online_payment_orders")
-      .update({
-        status: "captured",
-        gateway_payment_id: gatewayPaymentId,
-        gateway_signature: gatewaySignature,
-        captured_at: order.captured_at,
-        receipt_ids: createdReceiptIds,
-        advance_credit_ids: createdAdvanceIds,
-        updated_at: order.updated_at,
-      })
-      .eq("id", order.id);
-  }
 
   // Send WhatsApp receipt outbox message
   const outbox = lsGet<any>(`myzkool_fee_outbox_${schoolId}`);

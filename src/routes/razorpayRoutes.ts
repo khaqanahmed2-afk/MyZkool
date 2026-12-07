@@ -93,16 +93,37 @@ export interface BillingStoreRecord {
   kind: "school_subscription" | "student_fee";
   school_id: string;
   user_id?: string;
+  parent_id?: string;
+  student_ids?: string[];
+  due_ids?: string[];
   plan_slug?: string;
   billing_cycle?: string;
   amount_paise: number;
+  convenience_fee_paise?: number;
   gst_paise: number;
   currency: string;
   receipt: string;
   status: "created" | "authorised" | "captured" | "failed";
   payment_id?: string;
   online_order_id?: string;
+  receipt_ids?: string[];
+  receipt_nos?: string[];
+  advance_credit_ids?: string[];
   created_at: string;
+}
+
+export interface FeeOrderQuote {
+  school_id: string;
+  parent_id: string;
+  payer_phone?: string;
+  student_ids: string[];
+  due_ids: string[];
+  amount_paise: number;
+  convenience_fee_paise: number;
+  total_paise: number;
+  currency: string;
+  payment_group_id?: string;
+  gateway: string;
 }
 
 export interface RazorpayTestHooks {
@@ -110,7 +131,10 @@ export interface RazorpayTestHooks {
   fetchPayment?: (paymentId: string) => Promise<any>;
   ordersStore?: Map<string, BillingStoreRecord>;
   subscriptionsStore?: Map<string, any>;
+  feeReceiptsStore?: Map<string, any>;
   webhookEventsStore?: Set<string>;
+  validateParentSession?: (sessionToken: string) => { ok: true; schoolId: string; parentId: string } | { ok: false; status: number; error: string };
+  feeQuoteResolver?: (sessionToken: string, dueIds: string[]) => Promise<{ ok: true; quote: FeeOrderQuote } | { ok: false; status: number; error: string }>;
 }
 
 let activeTestHooks: RazorpayTestHooks | null = null;
@@ -197,6 +221,61 @@ function timingSafeHexEqual(a: string, b: string): boolean {
 }
 
 /**
+ * Validates a verified parent_pay_sessions row via its parent_pay_tokens relation.
+ */
+async function validateParentPaySession(
+  sessionToken: string
+): Promise<{ ok: true; schoolId: string; parentId: string; sessionId: string } | { ok: false; status: number; error: string }> {
+  const token = String(sessionToken || "").trim();
+  if (!token) {
+    return { ok: false, status: 401, error: "Valid parent payment session token is required." };
+  }
+
+  if (isIsolatedTestMode() && activeTestHooks?.validateParentSession) {
+    const res = activeTestHooks.validateParentSession(token);
+    if ("error" in res) {
+      return res;
+    }
+    return { ok: true, schoolId: res.schoolId, parentId: res.parentId, sessionId: token };
+  }
+
+  const dbClient = getServiceRoleClient() || supabase;
+  if (!isSupabaseConfigured && !checkIsSupabaseConfigured()) {
+    return { ok: false, status: 503, error: "Payment verification database is not configured." };
+  }
+
+  const { data: sessionRow, error: sessErr } = await dbClient
+    .from("parent_pay_sessions")
+    .select("id, verified, session_expires_at, token:parent_pay_tokens!inner(id, school_id, parent_id, expires_at)")
+    .eq("session_token", token)
+    .maybeSingle();
+
+  const tokenInfo = Array.isArray((sessionRow as any)?.token)
+    ? (sessionRow as any).token[0]
+    : (sessionRow as any)?.token;
+
+  if (
+    sessErr ||
+    !sessionRow ||
+    !(sessionRow as any).verified ||
+    !(sessionRow as any).session_expires_at ||
+    new Date((sessionRow as any).session_expires_at).getTime() < Date.now() ||
+    !tokenInfo?.school_id ||
+    !tokenInfo?.parent_id ||
+    (tokenInfo.expires_at && new Date(tokenInfo.expires_at).getTime() < Date.now())
+  ) {
+    return { ok: false, status: 401, error: "Invalid or expired parent payment session." };
+  }
+
+  return {
+    ok: true,
+    schoolId: String(tokenInfo.school_id),
+    parentId: String(tokenInfo.parent_id),
+    sessionId: String((sessionRow as any).id),
+  };
+}
+
+/**
  * Validates parent pay session token and resolves authoritative fee order total from DB.
  */
 async function resolveAuthorizedParentFeeOrder(
@@ -221,29 +300,24 @@ async function resolveAuthorizedParentFeeOrder(
     };
   }
 
-  const dbClient = getServiceRoleClient() || supabase;
-  if (!isSupabaseConfigured && !checkIsSupabaseConfigured()) {
-    return { ok: false, status: 503, error: "Payment verification database is not configured." };
+  const sess = await validateParentPaySession(sessionToken);
+  if ("error" in sess) {
+    return sess;
   }
 
-  const { data: sessionRow, error: sessErr } = await dbClient
-    .from("parent_pay_sessions")
-    .select("id, school_id, parent_id, expires_at")
-    .eq("session_token", sessionToken)
-    .maybeSingle();
-
-  if (sessErr || !sessionRow || new Date(sessionRow.expires_at).getTime() < Date.now()) {
-    return { ok: false, status: 401, error: "Invalid or expired parent payment session." };
+  const dbClient = getServiceRoleClient();
+  if (!dbClient) {
+    return { ok: false, status: 503, error: "Server payment reconciliation requires SUPABASE_SERVICE_ROLE_KEY." };
   }
 
   const { data: feeOrder, error: orderErr } = await dbClient
     .from("online_payment_orders")
     .select("id, school_id, parent_id, amount_paise, convenience_fee_paise, currency, status")
-    .eq("id", onlineOrderId)
-    .eq("school_id", sessionRow.school_id)
+    .or(`id.eq.${onlineOrderId},gateway_order_id.eq.${onlineOrderId}`)
+    .eq("school_id", sess.schoolId)
     .maybeSingle();
 
-  if (orderErr || !feeOrder || feeOrder.parent_id !== sessionRow.parent_id) {
+  if (orderErr || !feeOrder || feeOrder.parent_id !== sess.parentId) {
     return { ok: false, status: 403, error: "Fee payment order not found or unauthorized." };
   }
 
@@ -300,6 +374,219 @@ async function authenticateOrderOrVerifyRequest(
     code: "UNAUTHORIZED",
     error: "Authentication required for billing and payment operations.",
   });
+}
+
+/**
+ * PARENT FEE CHECKOUT STEP 1: Server-side Fee Order Creation
+ * Endpoint: POST /api/online-payments/create-order
+ * Recomputes due balances & convenience fee strictly on the server via prepare_online_fee_order_quote
+ * and persists online_payment_orders via service_role RPC create_verified_online_fee_order.
+ */
+export async function handleCreateOnlineFeeOrder(req: Request, res: Response): Promise<void> {
+  try {
+    const parentSessionToken = String(req.body?.parent_session_token || "").trim();
+    const rawDueIds = Array.isArray(req.body?.selected_due_ids)
+      ? req.body.selected_due_ids.map((id: unknown) => String(id).trim()).filter(Boolean)
+      : [];
+    const clientSuppliedAmount = req.body?.amount;
+
+    if (!parentSessionToken) {
+      res.status(401).json({ success: false, error: "Valid parent_session_token is required." });
+      return;
+    }
+
+    if (rawDueIds.length === 0) {
+      res.status(400).json({ success: false, error: "Please select at least one fee due to proceed." });
+      return;
+    }
+
+    let clientInfo: { razorpay: any; keyId: string; keySecret: string };
+    try {
+      clientInfo = getRazorpayClient();
+    } catch (credErr: any) {
+      res.status(500).json({ success: false, error: credErr.message });
+      return;
+    }
+
+    const { razorpay, keyId } = clientInfo;
+
+    if (isIsolatedTestMode() && activeTestHooks?.feeQuoteResolver) {
+      const quoteRes = await activeTestHooks.feeQuoteResolver(parentSessionToken, rawDueIds);
+      if (!quoteRes.ok) {
+        const failedQuote = quoteRes as { ok: false; status: number; error: string };
+        res.status(failedQuote.status).json({ success: false, error: failedQuote.error });
+        return;
+      }
+
+      const quote = quoteRes.quote;
+      if (clientSuppliedAmount !== undefined && Math.abs(Number(clientSuppliedAmount) - quote.total_paise) > 0) {
+        res.status(400).json({
+          success: false,
+          error: "Tampered or invalid amount. Amount must match server-computed student fee total.",
+          serverCalculatedPaise: quote.total_paise,
+        });
+        return;
+      }
+
+      const orderReceipt = `FEE_${Date.now().toString().slice(-10)}`.slice(0, 40);
+      const rzpOrder = await razorpay.orders.create({
+        amount: quote.total_paise,
+        currency: quote.currency || "INR",
+        receipt: orderReceipt,
+        notes: {
+          type: "student_fee",
+          school_id: quote.school_id,
+          parent_id: quote.parent_id,
+          due_count: String(quote.due_ids.length),
+        },
+      });
+
+      const localOrderId = `fee_ord_${crypto.randomUUID().slice(0, 12)}`;
+      if (activeTestHooks.ordersStore) {
+        activeTestHooks.ordersStore.set(rzpOrder.id, {
+          order_id: rzpOrder.id,
+          online_order_id: localOrderId,
+          kind: "student_fee",
+          school_id: quote.school_id,
+          parent_id: quote.parent_id,
+          student_ids: quote.student_ids,
+          due_ids: quote.due_ids,
+          amount_paise: quote.total_paise,
+          convenience_fee_paise: quote.convenience_fee_paise,
+          gst_paise: 0,
+          currency: rzpOrder.currency || "INR",
+          receipt: rzpOrder.receipt || orderReceipt,
+          status: "created",
+          receipt_ids: [],
+          advance_credit_ids: [],
+          created_at: new Date().toISOString(),
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        order: {
+          id: localOrderId,
+          school_id: quote.school_id,
+          parent_id: quote.parent_id,
+          student_ids: quote.student_ids,
+          due_ids: quote.due_ids,
+          amount_paise: quote.amount_paise,
+          convenience_fee_paise: quote.convenience_fee_paise,
+          currency: quote.currency || "INR",
+          gateway: quote.gateway || "razorpay",
+          gateway_order_id: rzpOrder.id,
+          status: "created",
+        },
+        gateway_order_id: rzpOrder.id,
+        key_id: keyId,
+        amount_paise: quote.amount_paise,
+        convenience_fee_paise: quote.convenience_fee_paise,
+        total_paise: quote.total_paise,
+      });
+      return;
+    }
+
+    if (!isSupabaseConfigured && !checkIsSupabaseConfigured()) {
+      res.status(503).json({ success: false, error: "Payment persistence database is not configured." });
+      return;
+    }
+
+    const serviceClient = getServiceRoleClient();
+    if (!serviceClient) {
+      res.status(503).json({
+        success: false,
+        error: "Server payment order creation requires SUPABASE_SERVICE_ROLE_KEY.",
+      });
+      return;
+    }
+
+    const { data: quoteData, error: quoteErr } = await serviceClient.rpc("prepare_online_fee_order_quote", {
+      p_session_token: parentSessionToken,
+      p_due_ids: rawDueIds,
+    });
+
+    if (quoteErr || !quoteData) {
+      const code = quoteErr?.code === "42501" ? 403 : 400;
+      res.status(code).json({
+        success: false,
+        error: quoteErr?.message || "Failed to validate parent session or compute due balances.",
+      });
+      return;
+    }
+
+    const totalGatewayPaise = Number((quoteData as any).total_paise || 0);
+    const feePrincipalPaise = Number((quoteData as any).amount_paise || 0);
+    const convenienceFeePaise = Number((quoteData as any).convenience_fee_paise || 0);
+
+    if (totalGatewayPaise <= 0 || feePrincipalPaise <= 0) {
+      res.status(400).json({ success: false, error: "Selected dues have already been settled." });
+      return;
+    }
+
+    if (clientSuppliedAmount !== undefined && Math.abs(Number(clientSuppliedAmount) - totalGatewayPaise) > 0) {
+      res.status(400).json({
+        success: false,
+        error: "Tampered or invalid amount. Amount must match server-computed student fee total.",
+        serverCalculatedPaise: totalGatewayPaise,
+      });
+      return;
+    }
+
+    const orderReceipt = `FEE_${Date.now().toString().slice(-10)}`.slice(0, 40);
+    const rzpOrder = await razorpay.orders.create({
+      amount: totalGatewayPaise,
+      currency: "INR",
+      receipt: orderReceipt,
+      notes: {
+        type: "student_fee",
+        school_id: String((quoteData as any).school_id),
+        parent_id: String((quoteData as any).parent_id),
+        due_count: String(Array.isArray((quoteData as any).due_ids) ? (quoteData as any).due_ids.length : rawDueIds.length),
+      },
+    });
+
+    const { data: persistedOrder, error: persistErr } = await serviceClient.rpc("create_verified_online_fee_order", {
+      p_school_id: (quoteData as any).school_id,
+      p_parent_id: (quoteData as any).parent_id,
+      p_student_ids: (quoteData as any).student_ids,
+      p_due_ids: (quoteData as any).due_ids,
+      p_amount_paise: feePrincipalPaise,
+      p_convenience_fee_paise: convenienceFeePaise,
+      p_currency: "INR",
+      p_gateway: String((quoteData as any).gateway || "razorpay"),
+      p_gateway_order_id: rzpOrder.id,
+      p_payment_group_id: (quoteData as any).payment_group_id || null,
+      p_payer_phone: (quoteData as any).payer_phone || null,
+      p_expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    });
+
+    if (persistErr || !persistedOrder) {
+      console.error("Failed to persist verified online fee order:", persistErr);
+      res.status(500).json({
+        success: false,
+        error: "Failed to persist online fee order record.",
+      });
+      return;
+    }
+
+    res.status(200).json({
+      success: true,
+      order: persistedOrder,
+      gateway_order_id: rzpOrder.id,
+      key_id: (quoteData as any).key_id || keyId,
+      amount_paise: feePrincipalPaise,
+      convenience_fee_paise: convenienceFeePaise,
+      total_paise: totalGatewayPaise,
+    });
+  } catch (error: any) {
+    console.error("Online fee create-order error:", error);
+    res.status(error?.statusCode || 500).json({
+      success: false,
+      error: "Failed to create online fee payment order.",
+      details: error?.error?.description || error?.message,
+    });
+  }
 }
 
 /**
@@ -598,16 +885,146 @@ export async function handleVerifyPayment(req: Request, res: Response): Promise<
       return;
     }
 
-    // Mode B: Parent Student Fee verification (no subscription activation allowed)
+    // Mode B: Parent Student Fee verification & authoritative reconciliation (no subscription activation)
     const parentSessionToken = (req as any).parentSessionToken as string | undefined;
     if (parentSessionToken && !req.schoolId) {
-      res.status(200).json({
-        success: true,
-        verified: true,
-        order_id: effectiveOrderId,
-        payment_id: effectivePaymentId,
-        payment_status: rzpPayment.status,
+      const feeResult = await withOrderLock(effectiveOrderId, async () => {
+        if (isIsolatedTestMode() && activeTestHooks?.ordersStore) {
+          const sessCheck = await validateParentPaySession(parentSessionToken);
+          if ("error" in sessCheck && activeTestHooks.validateParentSession) {
+            return { status: sessCheck.status, body: { success: false, verified: false, error: sessCheck.error } };
+          }
+
+          const storedOrder = activeTestHooks.ordersStore.get(effectiveOrderId);
+          if (!storedOrder || storedOrder.kind !== "student_fee") {
+            return { status: 404, body: { success: false, verified: false, error: "Student fee order record not found." } };
+          }
+          if (sessCheck.ok && (storedOrder.school_id !== sessCheck.schoolId || (storedOrder.parent_id && storedOrder.parent_id !== sessCheck.parentId))) {
+            return { status: 403, body: { success: false, verified: false, error: "Cross-tenant or cross-parent fee verification denied." } };
+          }
+          if (Number(rzpPayment.amount) !== storedOrder.amount_paise || String(rzpPayment.currency || "INR").toUpperCase() !== storedOrder.currency) {
+            return { status: 400, body: { success: false, verified: false, error: "Fee payment amount or currency mismatch." } };
+          }
+
+          if (storedOrder.status === "captured") {
+            return {
+              status: 200,
+              body: {
+                success: true,
+                verified: true,
+                already_processed: true,
+                order_id: effectiveOrderId,
+                payment_id: effectivePaymentId,
+                payment_status: rzpPayment.status,
+                receipt_ids: storedOrder.receipt_ids || [],
+                receipt_nos: storedOrder.receipt_nos || [],
+                advance_credit_ids: storedOrder.advance_credit_ids || [],
+              },
+            };
+          }
+
+          const receiptId = `rcpt_${crypto.randomUUID().slice(0, 12)}`;
+          const receiptNo = `MZ-2025-2026-${String((activeTestHooks.feeReceiptsStore?.size || 0) + 1).padStart(4, "0")}`;
+          storedOrder.status = "captured";
+          storedOrder.payment_id = effectivePaymentId;
+          storedOrder.receipt_ids = [receiptId];
+          storedOrder.receipt_nos = [receiptNo];
+
+          if (activeTestHooks.feeReceiptsStore) {
+            activeTestHooks.feeReceiptsStore.set(effectiveOrderId, {
+              receipt_id: receiptId,
+              receipt_no: receiptNo,
+              order_id: effectiveOrderId,
+              payment_id: effectivePaymentId,
+              school_id: storedOrder.school_id,
+              parent_id: storedOrder.parent_id,
+              amount_paise: storedOrder.amount_paise,
+              source: "online",
+            });
+          }
+
+          return {
+            status: 200,
+            body: {
+              success: true,
+              verified: true,
+              already_processed: false,
+              order_id: effectiveOrderId,
+              payment_id: effectivePaymentId,
+              payment_status: rzpPayment.status,
+              receipt_ids: storedOrder.receipt_ids,
+              receipt_nos: storedOrder.receipt_nos,
+              advance_credit_ids: storedOrder.advance_credit_ids || [],
+            },
+          };
+        }
+
+        const sess = await validateParentPaySession(parentSessionToken);
+        if ("error" in sess) {
+          return { status: sess.status, body: { success: false, verified: false, error: sess.error } };
+        }
+
+        const serviceClient = getServiceRoleClient();
+        if (!serviceClient) {
+          return { status: 503, body: { success: false, verified: false, error: "Server fee reconciliation requires SUPABASE_SERVICE_ROLE_KEY." } };
+        }
+
+        const { data: ownedOrder, error: ownedErr } = await serviceClient
+          .from("online_payment_orders")
+          .select("id, school_id, parent_id")
+          .eq("gateway_order_id", effectiveOrderId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (ownedErr || !ownedOrder) {
+          return { status: 404, body: { success: false, verified: false, error: "Student fee order record not found." } };
+        }
+
+        if (ownedOrder.school_id !== sess.schoolId || ownedOrder.parent_id !== sess.parentId) {
+          return { status: 403, body: { success: false, verified: false, error: "Cross-tenant or cross-parent fee verification denied." } };
+        }
+
+        const { data: reconciliation, error: recErr } = await serviceClient.rpc("reconcile_online_fee_payment", {
+          p_gateway_order_id: effectiveOrderId,
+          p_gateway_payment_id: effectivePaymentId,
+          p_gateway_signature: effectiveSignature,
+          p_verified_amount_paise: Number(rzpPayment.amount),
+          p_verified_currency: String(rzpPayment.currency || "INR").toUpperCase(),
+          p_payment_method: String(rzpPayment.method || "online"),
+          p_verified_status: paymentStatus,
+        });
+
+        if (recErr) {
+          const errCode = recErr.code === "42501" ? 403 : recErr.code === "P0002" ? 404 : 400;
+          return {
+            status: errCode,
+            body: {
+              success: false,
+              verified: false,
+              error: recErr.message || "Failed to reconcile student fee payment.",
+            },
+          };
+        }
+
+        return {
+          status: 200,
+          body: {
+            success: true,
+            verified: true,
+            already_processed: Boolean((reconciliation as any)?.already_processed),
+            order_id: effectiveOrderId,
+            payment_id: effectivePaymentId,
+            payment_status: rzpPayment.status,
+            receipt_ids: (reconciliation as any)?.receipt_ids || [],
+            receipt_nos: (reconciliation as any)?.receipt_nos || [],
+            advance_credit_ids: (reconciliation as any)?.advance_credit_ids || [],
+            reconciliation,
+          },
+        };
       });
+
+      res.status(feeResult.status).json(feeResult.body);
       return;
     }
 
@@ -825,7 +1242,26 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
           if (rec.status !== "captured") {
             rec.status = "captured";
             rec.payment_id = gatewayPaymentId;
-            if (activeTestHooks.subscriptionsStore) {
+            if (rec.kind === "student_fee") {
+              if (!rec.receipt_ids || rec.receipt_ids.length === 0) {
+                const receiptId = `rcpt_${crypto.randomUUID().slice(0, 12)}`;
+                const receiptNo = `MZ-2025-2026-${String((activeTestHooks.feeReceiptsStore?.size || 0) + 1).padStart(4, "0")}`;
+                rec.receipt_ids = [receiptId];
+                rec.receipt_nos = [receiptNo];
+                if (activeTestHooks.feeReceiptsStore) {
+                  activeTestHooks.feeReceiptsStore.set(gatewayOrderId, {
+                    receipt_id: receiptId,
+                    receipt_no: receiptNo,
+                    order_id: gatewayOrderId,
+                    payment_id: gatewayPaymentId,
+                    school_id: rec.school_id,
+                    parent_id: rec.parent_id,
+                    amount_paise: rec.amount_paise,
+                    source: "online",
+                  });
+                }
+              }
+            } else if (activeTestHooks.subscriptionsStore) {
               activeTestHooks.subscriptionsStore.set(rec.school_id, {
                 school_id: rec.school_id,
                 plan_slug: rec.plan_slug,
@@ -890,6 +1326,7 @@ razorpayWebhookRouter.post(
 // Protected Order & Verification endpoints
 razorpayRouter.post("/api/create-order", authenticateOrderOrVerifyRequest, handleCreateOrder);
 razorpayRouter.post("/api/verify-payment", authenticateOrderOrVerifyRequest, handleVerifyPayment);
+razorpayRouter.post("/api/online-payments/create-order", handleCreateOnlineFeeOrder);
 razorpayRouter.post("/api/razorpay/create-order", authenticateOrderOrVerifyRequest, handleCreateOrder);
 razorpayRouter.post("/api/razorpay/verify-payment", authenticateOrderOrVerifyRequest, handleVerifyPayment);
 razorpayRouter.post("/api/razorpay/webhook", handleWebhook);

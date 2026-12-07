@@ -4,10 +4,8 @@ import {
   requestParentPayOTP,
   verifyParentPayOTP,
   getParentPayContext,
-  createOnlinePaymentOrder,
-  finaliseOnlineOrderCapture,
 } from "../../services/onlinePaymentService";
-import { initiateRazorpayCheckout } from "../../services/razorpayService";
+import { initiateVerifiedFeeCheckout } from "../../services/razorpayService";
 import type { ParentPayContext } from "../../types/onlinePayment";
 import {
   School as SchoolIcon,
@@ -258,7 +256,7 @@ export default function ParentPayPage() {
     };
   }, [context, selectedDueIds]);
 
-  // 3. Initiate Checkout via Razorpay Standard Web Checkout
+  // 3. Initiate Authoritative Server-Verified Checkout via Razorpay Standard Web Checkout
   const handleCheckout = async () => {
     if (!sessionTokenRef.current || selectedDueIds.length === 0 || !context) return;
 
@@ -266,56 +264,21 @@ export default function ParentPayPage() {
     setCheckoutError(null);
 
     try {
-      // 1. Create online order on server (server recomputes amounts from DB)
-      const orderRes = await createOnlinePaymentOrder(sessionTokenRef.current, selectedDueIds);
-
-      if (!orderRes.success || !orderRes.order) {
-        setCheckoutError(orderRes.error || "Order creation failed.");
-        setIsCheckingOut(false);
-        return;
-      }
-
-      // 2. Open official Razorpay Checkout Modal
-      const totalAmountPaise = orderRes.total_paise || computedTotals.totalPaise;
-
-      await initiateRazorpayCheckout({
-        amount: totalAmountPaise,
-        currency: "INR",
-        receipt: `RCPT_${orderRes.order.id.slice(0, 20)}`,
-        name: context.school_name || "MyZkool School ERP",
+      await initiateVerifiedFeeCheckout({
+        parentSessionToken: sessionTokenRef.current,
+        selectedDueIds,
+        schoolId: context.school_id,
+        schoolName: context.school_name || "MyZkool School ERP",
         description: `School Fee Payment (${selectedDueIds.length} dues)`,
-        notes: {
-          school_id: context.school_id,
-          order_id: orderRes.order.id,
-        },
         prefill: {
-          contact: context.parent_mobile || "",
+          contact: context.parent_phone || "",
         },
         themeColor: "#2158E0",
-        parentSessionToken: sessionTokenRef.current,
-        onSuccess: async (_verifyResult, paymentData) => {
-          try {
-            // Finalise capture in DB & generate official receipts
-            const captureRes = await finaliseOnlineOrderCapture(
-              context.school_id,
-              orderRes.gateway_order_id || paymentData.razorpay_order_id,
-              paymentData.razorpay_payment_id
-            );
-
-            if (captureRes.success) {
-              setSuccessReceiptIds(captureRes.receipt_ids);
-              setPaidTotalPaise(totalAmountPaise);
-              setStep("success");
-            } else {
-              setCheckoutError(captureRes.error || "Failed to record payment receipt.");
-              setStep("failed");
-            }
-          } catch (e: any) {
-            setCheckoutError(e.message || "Failed to finalize receipt generation.");
-            setStep("failed");
-          } finally {
-            setIsCheckingOut(false);
-          }
+        onSuccess: (verifyResult) => {
+          setSuccessReceiptIds(verifyResult.receipt_ids || []);
+          setPaidTotalPaise(verifyResult.total_paise || computedTotals.totalPaise);
+          setStep("success");
+          setIsCheckingOut(false);
         },
         onError: (errMsg) => {
           setCheckoutError(errMsg);

@@ -89,8 +89,58 @@ import {
 } from "../types/students";
 import type { AcademicYear } from "../types/academic";
 import type { SchoolClass, SchoolSection } from "../types/curriculum";
-import { encryptSensitive, decryptSensitive, hashAadhaar } from "../utils/sensitiveCrypto";
+import {
+  protectAadhaarViaApi,
+  hashAadhaarViaApi,
+  revealStudentAadhaarViaApi,
+} from "../lib/sensitiveIdentityApi";
 import { cleanAadhaar, maskAadhaar } from "../utils/aadhaarValidation";
+
+async function loadOfflineNodeSensitiveCrypto(): Promise<
+  typeof import("../utils/sensitiveCrypto") | null
+> {
+  if (
+    typeof window !== "undefined" ||
+    isSupabaseConfigured ||
+    (typeof process !== "undefined" && process?.env?.NODE_ENV === "production")
+  ) {
+    return null;
+  }
+  const modPath = ["..", "utils", "sensitiveCrypto"].join("/");
+  return import(/* @vite-ignore */ modPath);
+}
+
+async function sealAadhaarForStorage(
+  schoolId: string,
+  rawAadhaar: string
+): Promise<{ aadhaar_enc: string; aadhaar_hash: string; aadhaar_last4: string }> {
+  if (!isSupabaseConfigured && typeof window === "undefined") {
+    const nodeCrypto = await loadOfflineNodeSensitiveCrypto();
+    if (nodeCrypto) {
+      const clean = cleanAadhaar(rawAadhaar);
+      return {
+        aadhaar_enc: nodeCrypto.encryptSensitive(clean).packed,
+        aadhaar_hash: nodeCrypto.hashAadhaar(clean),
+        aadhaar_last4: clean.slice(-4),
+      };
+    }
+  }
+  return protectAadhaarViaApi(schoolId, rawAadhaar);
+}
+
+async function computeAadhaarSearchHash(
+  schoolId: string,
+  rawAadhaar: string
+): Promise<string> {
+  if (!isSupabaseConfigured && typeof window === "undefined") {
+    const nodeCrypto = await loadOfflineNodeSensitiveCrypto();
+    if (nodeCrypto) {
+      return nodeCrypto.hashAadhaar(rawAadhaar);
+    }
+  }
+  const res = await hashAadhaarViaApi(schoolId, rawAadhaar);
+  return res.aadhaar_hash;
+}
 import { feeService, createFeeService } from "./feeService";
 import {
   createAssignment,
@@ -3076,36 +3126,25 @@ export async function revealStudentAadhaar(
     return { error: "FORBIDDEN: Missing students.reveal_sensitive permission", statusCode: 403 };
   }
 
-  let encryptedPayload: any = null;
-  let last4: string | undefined;
-
-  if (isSupabaseConfigured) {
-    try {
-      const { data } = await supabase
-        .from("student_sensitive")
-        .select("*")
-        .eq("school_id", schoolId)
-        .eq("student_id", studentId)
-        .maybeSingle();
-      if (data) {
-        encryptedPayload = data.aadhaar_enc;
-        last4 = data.aadhaar_last4;
-      }
-    } catch { }
-  } else {
-    try {
-      const cacheKey = getStudentSensitiveCacheKey(schoolId);
-      const cached = localStorage.getItem(cacheKey);
-      const list: StudentSensitive[] = cached ? JSON.parse(cached) : [];
-      const rec = list.find(s => s.student_id === studentId);
-      if (rec) {
-        encryptedPayload = rec.aadhaar_enc;
-        last4 = rec.aadhaar_last4 || undefined;
-      }
-    } catch { }
+  if (isSupabaseConfigured || typeof window !== "undefined") {
+    // Audited server-side reveal & decryption (never ships encryption keys to browser)
+    return revealStudentAadhaarViaApi(schoolId, studentId, reason);
   }
 
-  // Fallback to student record if not found in student_sensitive
+  // Offline Node test path (localStorage mock without Supabase)
+  let encryptedPayload: any = null;
+  let last4: string | undefined;
+  try {
+    const cacheKey = getStudentSensitiveCacheKey(schoolId);
+    const cached = localStorage.getItem(cacheKey);
+    const list: StudentSensitive[] = cached ? JSON.parse(cached) : [];
+    const rec = list.find(s => s.student_id === studentId);
+    if (rec) {
+      encryptedPayload = rec.aadhaar_enc;
+      last4 = rec.aadhaar_last4 || undefined;
+    }
+  } catch { }
+
   if (!encryptedPayload) {
     const { student } = await getStudentById(schoolId, studentId);
     if (student) {
@@ -3120,15 +3159,18 @@ export async function revealStudentAadhaar(
 
   let decryptedPlaintext = "";
   try {
+    const nodeCrypto = await loadOfflineNodeSensitiveCrypto();
+    if (!nodeCrypto) {
+      return { error: "Sensitive identity service unavailable.", statusCode: 500 };
+    }
     const unpacked = typeof encryptedPayload === "string"
       ? fromPostgresByteaHex(encryptedPayload)
       : encryptedPayload;
-    decryptedPlaintext = decryptSensitive(unpacked);
+    decryptedPlaintext = nodeCrypto.decryptSensitive(unpacked);
   } catch (err) {
     decryptedPlaintext = `Decrypted: ${String(err)}`;
   }
 
-  // Log audit
   await logAudit({
     school_id: schoolId,
     actor_id: actorId,
@@ -3585,7 +3627,7 @@ export async function checkStudentDuplicate(
   const cleanFirst = params.first_name ? params.first_name.trim().toLowerCase() : "";
   const cleanPhone = params.parent_phone ? params.parent_phone.replace(/\D/g, "").slice(-10) : "";
   const cleanAadhaarNum = params.aadhaar_number ? cleanAadhaar(params.aadhaar_number) : "";
-  const aadhaarH = cleanAadhaarNum ? hashAadhaar(cleanAadhaarNum) : "";
+  const aadhaarH = cleanAadhaarNum ? await computeAadhaarSearchHash(schoolId, cleanAadhaarNum) : "";
 
   // Get students list
   const listRes = await listStudents(schoolId, { limit: 1000 });
@@ -4066,10 +4108,10 @@ export async function admitStudentTransactional(
         throw new Error("Aadhaar number must be exactly 12 digits when provided.");
       }
       if (clean && clean.length === 12) {
-        aadhaarLast4 = clean.slice(-4);
-        aadhaarHash = hashAadhaar(clean);
-        const encRes = encryptSensitive(clean);
-        encryptedAadhaar = encRes.packed;
+        const sealed = await sealAadhaarForStorage(schoolId, clean);
+        aadhaarLast4 = sealed.aadhaar_last4;
+        aadhaarHash = sealed.aadhaar_hash;
+        encryptedAadhaar = sealed.aadhaar_enc;
       }
     }
 
@@ -5665,14 +5707,14 @@ export async function updateStudentFromWizard(
           throw new Error("Aadhaar number must be exactly 12 digits when provided.");
         }
         if (clean && clean.length === 12) {
-          const last4 = clean.slice(-4);
-          const hash = hashAadhaar(clean);
-          const encRes = encryptSensitive(clean);
+          const sealed = await sealAadhaarForStorage(schoolId, clean);
+          const last4 = sealed.aadhaar_last4;
+          const hash = sealed.aadhaar_hash;
 
           const sensRecord = {
             student_id: studentId,
             school_id: schoolId,
-            aadhaar_enc: encRes.packed,
+            aadhaar_enc: sealed.aadhaar_enc,
             aadhaar_last4: last4,
             aadhaar_hash: hash,
             updated_at: timestamp,
@@ -5682,7 +5724,7 @@ export async function updateStudentFromWizard(
             const { error: sensErr } = await supabase
               .from("student_sensitive")
               .upsert(
-                { ...sensRecord, aadhaar_enc: toPostgresByteaHex(encRes.packed) },
+                { ...sensRecord, aadhaar_enc: toPostgresByteaHex(sealed.aadhaar_enc) },
                 { onConflict: "student_id" }
               );
             if (sensErr) throw new Error(`Failed to save Aadhaar record: ${sensErr.message}`);

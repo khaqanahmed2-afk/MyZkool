@@ -239,12 +239,20 @@ create policy tenant_write_school_members on school_members
 
 alter table profiles enable row level security;
 drop policy if exists profiles_read_own on profiles;
-create policy profiles_read_own on profiles
-  for select using (user_id = auth.uid());
 drop policy if exists profiles_write_own on profiles;
-create policy profiles_write_own on profiles
-  for all using (user_id = auth.uid())
-  with check (user_id = auth.uid());
+do $$
+declare
+  v_col text := case
+    when exists (
+      select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'profiles' and column_name = 'user_id'
+    ) then 'user_id'
+    else 'auth_id'
+  end;
+begin
+  execute format('create policy profiles_read_own on profiles for select using (%I = auth.uid())', v_col);
+  execute format('create policy profiles_write_own on profiles for all using (%I = auth.uid()) with check (%I = auth.uid())', v_col, v_col);
+end $$;
 
 alter table plans enable row level security;
 drop policy if exists plans_read_all on plans;

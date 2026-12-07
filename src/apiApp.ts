@@ -29,6 +29,7 @@ import { masterAdminAnnouncementRouter } from "./routes/api/masterAdminAnnouncem
 import { masterAdminSettingsRouter } from "./routes/api/masterAdminSettingsRoutes";
 import { masterAdminMonitoringRouter } from "./routes/api/masterAdminMonitoringRoutes";
 import { schoolAuthRouter } from "./routes/schoolAuthRoutes";
+import { sensitiveIdentityRouter } from "./routes/sensitiveIdentityRoutes";
 import { getSchoolBySubdomain } from "./services/schoolService";
 import { apiErrorHandler } from "./middleware/errorHandler";
 import { assertProductionEncryptionConfig } from "./utils/encryption";
@@ -108,6 +109,7 @@ export function createApiApp(): Express {
   app.use("/api/fees/previous-balance", previousBalanceRouter);
   app.use("/api/website", websiteRouter);
   app.use("/api/schools", schoolAuthRouter);
+  app.use("/api/sensitive", sensitiveIdentityRouter);
   app.use("/api/public/website", publicWebsiteRouter);
   app.use("/api/deletion", deletionRouter);
   app.use("/api/master-admin/auth", masterAdminAuthRouter);

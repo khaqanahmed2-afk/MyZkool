@@ -21,26 +21,72 @@ const getEnvVar = (key: string): string | undefined => {
   return undefined;
 };
 
-// Keys for Aadhaar encryption & HMAC search hashing.
-// Production server code must explicitly configure AADHAAR_ENCRYPTION_KEY / AADHAAR_HMAC_KEY (never fallback).
+// Keys for Aadhaar encryption & HMAC search hashing (server-side only).
+// Hardcoded browser/production fallbacks are strictly forbidden (Stage F).
+let ephemeralNonProdAesKey: string | null = null;
+let ephemeralNonProdHmacKey: string | null = null;
+
+function isBrowserContext(): boolean {
+  return typeof window !== "undefined";
+}
+
+function isIsolatedTestRuntime(): boolean {
+  return (
+    !isBrowserContext() &&
+    typeof process !== "undefined" &&
+    process?.env?.NODE_ENV !== "production" &&
+    process?.env?.VERCEL !== "1"
+  );
+}
+
+function generateRuntimeEphemeralHexKey(): string {
+  const bytes = new Uint8Array(32);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function resolveAesKey(): string {
+  if (isBrowserContext()) {
+    throw new Error(
+      "FATAL SECURITY ERROR: Client-side sensitive encryption is forbidden. Use Express /api/sensitive endpoints."
+    );
+  }
   const configured = getEnvVar("AADHAAR_ENCRYPTION_KEY") || getEnvVar("APP_MASTER_KEY");
   if (configured) return configured;
-  const isNodeProd = typeof window === "undefined" && typeof process !== "undefined" && process?.env?.NODE_ENV === "production";
-  if (isNodeProd) {
-    throw new Error("FATAL SECURITY ERROR: AADHAAR_ENCRYPTION_KEY or APP_MASTER_KEY is required in server production.");
+
+  if (isIsolatedTestRuntime()) {
+    if (!ephemeralNonProdAesKey) {
+      ephemeralNonProdAesKey = generateRuntimeEphemeralHexKey();
+    }
+    return ephemeralNonProdAesKey;
   }
-  return "myzkool-aadhaar-master-key-32b!!";
+
+  throw new Error(
+    "FATAL SECURITY ERROR: AADHAAR_ENCRYPTION_KEY or APP_MASTER_KEY is required in server runtime."
+  );
 }
 
 function resolveHmacKey(): string {
+  if (isBrowserContext()) {
+    throw new Error(
+      "FATAL SECURITY ERROR: Client-side sensitive HMAC hashing is forbidden. Use Express /api/sensitive endpoints."
+    );
+  }
   const configured = getEnvVar("AADHAAR_HMAC_KEY") || getEnvVar("APP_MASTER_KEY");
   if (configured) return configured;
-  const isNodeProd = typeof window === "undefined" && typeof process !== "undefined" && process?.env?.NODE_ENV === "production";
-  if (isNodeProd) {
-    throw new Error("FATAL SECURITY ERROR: AADHAAR_HMAC_KEY or APP_MASTER_KEY is required in server production.");
+
+  if (isIsolatedTestRuntime()) {
+    if (!ephemeralNonProdHmacKey) {
+      ephemeralNonProdHmacKey = generateRuntimeEphemeralHexKey();
+    }
+    return ephemeralNonProdHmacKey;
   }
-  return "myzkool-aadhaar-hmac-salt-key-256";
+
+  throw new Error(
+    "FATAL SECURITY ERROR: AADHAAR_HMAC_KEY or APP_MASTER_KEY is required in server runtime."
+  );
 }
 
 // Helper utilities for byte conversions (Browser + Node safe)

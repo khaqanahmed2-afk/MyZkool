@@ -11,7 +11,7 @@
 
 Independent verification of Phase I-0 (`ISS-001` through `ISS-008`) completed full source review, static SQL/privilege inspection, frontend bundle secret scanning, standalone compiled runtime testing (`dist/server.cjs`), serverless rewrite handler verification, and offline regression sweeps.
 
-Verification **identified and fixed five Phase I-0-specific defects**, documented in [11-CORRECTIVE-CHANGES-REGISTER.md](file:///d:/Users/KhaqanLife/Desktop/MyZkool/docs/verification/phase-i0-v/11-CORRECTIVE-CHANGES-REGISTER.md), and added forward-only corrective migration [20261207050000_phase_i0_v_corrective_hardening.sql](file:///d:/Users/KhaqanLife/Desktop/MyZkool/supabase/migrations/20261207050000_phase_i0_v_corrective_hardening.sql).
+Verification **identified and fixed seven Phase I-0-specific defects** (`V-DEF-01` through `V-DEF-07`), documented in [11-CORRECTIVE-CHANGES-REGISTER.md](file:///d:/Users/KhaqanLife/Desktop/MyZkool/docs/verification/phase-i0-v/11-CORRECTIVE-CHANGES-REGISTER.md), and added forward-only corrective migration [20261207050000_phase_i0_v_corrective_hardening.sql](file:///d:/Users/KhaqanLife/Desktop/MyZkool/supabase/migrations/20261207050000_phase_i0_v_corrective_hardening.sql).
 
 However, **live PostgreSQL execution, Razorpay Test Mode external checkout/webhooks, and Vercel Preview deployment remain `BLOCKED`** because this host lacks Docker Desktop, WSL2, Supabase CLI, `psql`, and Vercel CLI (`C:` has 2.96 GB free; system RAM is 5.74 GB), no non-production Supabase staging project exists (`nzphjfsgtkbvfrevduek` is the sole Supabase project and was left untouched), and cloud creation / Vercel preview pushes require explicit operator approval.
 
@@ -22,7 +22,7 @@ However, **live PostgreSQL execution, Razorpay Test Mode external checkout/webho
 | Category | Count / Result | Evidence Classification |
 |---|---|---|
 | Original P0 issues reviewed | **8 / 8** | Source & migration audit complete |
-| Phase I-0.V corrective fixes implemented | **5** (`captured`-only billing, single-active subscription index & advisory lock, repeated permission preservation, distributed OTP mobile burst + IP normalization, Vercel `__vercel_path` preservation + prod-ref guard) | Static + Offline/Mock verified |
+| Phase I-0.V corrective fixes implemented | **7** (`V-DEF-01`–`V-DEF-07`: `captured`-only billing, single-active subscription index & advisory lock, removal of hardcoded `rzp_test_` fallback, repeated permission preservation, distributed OTP mobile burst + IP normalization, Vercel `__vercel_path` preservation, and prod-ref abort guard) | Static + Offline/Mock verified |
 | Production build (`npm run build`) | **PASS** (`vite build` + 12 routes + `dist/server.cjs`) | Local build |
 | TypeScript (`npx tsc --noEmit`) | **46** errors vs **46** baseline (`0` newly introduced errors) | Static type-check |
 | Dependency vulnerabilities (`npm audit --json`) | **15** (`0` critical, `7` high, `8` moderate — unchanged) | Package lock audit |

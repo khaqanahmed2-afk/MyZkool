@@ -24,7 +24,7 @@ import {
   maskIdProof,
   extract10DigitPhone,
 } from "../../../services/transportCoreService";
-import { encryptSensitive } from "../../../utils/sensitiveCrypto";
+import { protectAadhaarViaApi } from "../../../lib/sensitiveIdentityApi";
 import type {
   EnrichedStaff,
   StaffType,
@@ -214,11 +214,9 @@ export function TransportStaffPage() {
         if (cleanAadhaar.length === 12) {
           updatePayload.id_proof_type = "Aadhaar";
           updatePayload.id_proof_last4 = cleanAadhaar.slice(-4);
-          try {
-            updatePayload.aadhaar_enc = encryptSensitive(cleanAadhaar).packed;
-          } catch {
-            // If encryption fails in environment, keep clean last4
-          }
+          const sealed = await protectAadhaarViaApi(schoolId, cleanAadhaar);
+          updatePayload.aadhaar_enc = sealed.aadhaar_enc;
+          updatePayload.id_proof_last4 = sealed.aadhaar_last4;
         }
 
         const res = await updateTransportStaff(schoolId, editingStaff.id, updatePayload);
@@ -236,12 +234,8 @@ export function TransportStaffPage() {
         loadStaff();
       } else {
         // Create new record
-        let aadhaarEnc: string | null = null;
-        try {
-          aadhaarEnc = encryptSensitive(cleanAadhaar).packed;
-        } catch {
-          aadhaarEnc = null;
-        }
+        const sealed = await protectAadhaarViaApi(schoolId, cleanAadhaar);
+        const aadhaarEnc = sealed.aadhaar_enc;
 
         const res = await createTransportStaff(schoolId, {
           staff_type: staffType,

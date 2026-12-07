@@ -38,9 +38,14 @@ export interface VerifyPaymentRequest {
 export interface VerifyPaymentResponse {
   success: boolean;
   verified?: boolean;
+  already_processed?: boolean;
   message?: string;
   order_id?: string;
   payment_id?: string;
+  payment_status?: string;
+  receipt_ids?: string[];
+  receipt_nos?: string[];
+  advance_credit_ids?: string[];
   error?: string;
   details?: string;
 }
@@ -439,6 +444,130 @@ export async function initiateSubscriptionCheckout(
       response?.error?.description ||
       response?.error?.reason ||
       "Subscription payment failed. Please try a different card, UPI or NetBanking.";
+    options.onError(reason, response?.error);
+  });
+
+  razorpayInstance.open();
+}
+
+export interface VerifiedFeeCheckoutOptions {
+  parentSessionToken: string;
+  selectedDueIds: string[];
+  schoolId: string;
+  schoolName?: string;
+  description?: string;
+  prefill?: {
+    name?: string;
+    email?: string;
+    contact?: string;
+  };
+  themeColor?: string;
+  onSuccess: (verifyResult: VerifyPaymentResponse & { total_paise?: number }, paymentData: VerifyPaymentRequest) => void;
+  onError: (errorMessage: string, rawError?: any) => void;
+  onDismiss?: () => void;
+}
+
+/**
+ * Authoritative Parent Online Fee Checkout Flow:
+ * 1. Server computes dues + convenience fee via POST /api/online-payments/create-order
+ *    and creates the gateway order + online_payment_orders row via service_role RPC.
+ * 2. Opens Razorpay Standard Web Checkout modal.
+ * 3. Server verifies HMAC + fetches payment status='captured' + calls collect_fees
+ *    via POST /api/verify-payment -> reconcile_online_fee_payment (zero client DB writes).
+ */
+export async function initiateVerifiedFeeCheckout(
+  options: VerifiedFeeCheckoutOptions
+): Promise<void> {
+  const isScriptLoaded = await loadRazorpayCheckoutScript();
+  if (!isScriptLoaded || !window.Razorpay) {
+    const errorMsg = "Unable to load Razorpay Checkout SDK. Please check your internet connection.";
+    options.onError(errorMsg);
+    throw new Error(errorMsg);
+  }
+
+  let orderData: any;
+  try {
+    orderData = await postApiJson("/api/online-payments/create-order", {
+      parent_session_token: options.parentSessionToken,
+      selected_due_ids: options.selectedDueIds,
+    });
+  } catch (err: any) {
+    options.onError(err?.message || "Failed to initialize verified fee order on server.", err);
+    return;
+  }
+
+  if (!orderData?.success || !orderData?.gateway_order_id) {
+    options.onError(orderData?.error || "Server fee order creation failed.", orderData);
+    return;
+  }
+
+  const keyId = orderData.key_id || import.meta.env.VITE_RAZORPAY_KEY_ID || "";
+  if (!keyId) {
+    const errorMsg = "Razorpay public Key ID is not configured in environment or server response.";
+    options.onError(errorMsg);
+    throw new Error(errorMsg);
+  }
+
+  const totalPaise = Number(orderData.total_paise || 0);
+
+  const rzpConfig = {
+    key: keyId,
+    amount: totalPaise,
+    currency: orderData.order?.currency || "INR",
+    name: options.schoolName || "MyZkool School ERP",
+    description: options.description || `School Fee Payment (${options.selectedDueIds.length} dues)`,
+    order_id: orderData.gateway_order_id,
+    prefill: options.prefill || {},
+    notes: {
+      school_id: options.schoolId,
+      order_id: orderData.order?.id || "",
+    },
+    theme: {
+      color: options.themeColor || "#2158E0",
+    },
+    handler: async (response: {
+      razorpay_payment_id: string;
+      razorpay_order_id: string;
+      razorpay_signature: string;
+    }) => {
+      try {
+        const verificationResult = await verifyPayment({
+          razorpay_order_id: response.razorpay_order_id,
+          razorpay_payment_id: response.razorpay_payment_id,
+          razorpay_signature: response.razorpay_signature,
+          parent_session_token: options.parentSessionToken,
+        });
+
+        if (verificationResult.success && verificationResult.verified) {
+          options.onSuccess({ ...verificationResult, total_paise: totalPaise }, response);
+        } else {
+          options.onError(
+            verificationResult.error || "Payment verification and receipt generation failed.",
+            verificationResult
+          );
+        }
+      } catch (verifyErr: any) {
+        options.onError(
+          verifyErr?.message || "Failed to verify fee payment with server.",
+          verifyErr
+        );
+      }
+    },
+    modal: {
+      ondismiss: () => {
+        options.onDismiss?.();
+      },
+      escape: true,
+      backdropclose: false,
+    },
+  };
+
+  const razorpayInstance = new window.Razorpay(rzpConfig);
+  razorpayInstance.on("payment.failed", (response: any) => {
+    const reason =
+      response?.error?.description ||
+      response?.error?.reason ||
+      "Payment failed. Please try a different card, UPI or bank.";
     options.onError(reason, response?.error);
   });
 
