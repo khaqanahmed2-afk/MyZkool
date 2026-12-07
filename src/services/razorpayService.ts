@@ -235,19 +235,8 @@ export async function initiateRazorpayCheckout(
     throw new Error(errorMsg);
   }
 
-  // Frontend environment variable for public key ID (never key_secret!)
-  const keyId =
-    import.meta.env.VITE_RAZORPAY_KEY_ID ||
-    "rzp_test_ToShb8lw8bsnC2";
-
-  if (!keyId) {
-    const errorMsg = "VITE_RAZORPAY_KEY_ID is not configured in frontend environment.";
-    options.onError?.(errorMsg);
-    throw new Error(errorMsg);
-  }
-
-  // 1. Create order on backend
-  let orderData: CreateOrderResponse;
+  // 1. Create order on backend (server also returns configured public Razorpay key_id)
+  let orderData: CreateOrderResponse & { key_id?: string };
   try {
     orderData = await createOrder({
       amount: options.amount,
@@ -260,6 +249,13 @@ export async function initiateRazorpayCheckout(
     const msg = err.message || "Failed to create order on server.";
     options.onError?.(msg, err);
     return;
+  }
+
+  const keyId = orderData.key_id || import.meta.env.VITE_RAZORPAY_KEY_ID || "";
+  if (!keyId) {
+    const errorMsg = "Razorpay public Key ID is not configured in environment or server response.";
+    options.onError?.(errorMsg);
+    throw new Error(errorMsg);
   }
 
   // 2. Open Razorpay modal
@@ -367,10 +363,12 @@ export async function initiateSubscriptionCheckout(
     return;
   }
 
-  const keyId =
-    orderData.key_id ||
-    import.meta.env.VITE_RAZORPAY_KEY_ID ||
-    "rzp_test_ToShb8lw8bsnC2";
+  const keyId = orderData.key_id || import.meta.env.VITE_RAZORPAY_KEY_ID || "";
+  if (!keyId) {
+    const errorMsg = "Razorpay public Key ID is not configured in environment or server response.";
+    options.onError(errorMsg);
+    throw new Error(errorMsg);
+  }
 
   // 2. Open official Razorpay modal
   const rzpConfig = {

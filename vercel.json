@@ -182,7 +182,7 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/api"
+      "destination": "/api?__vercel_path=$1"
     },
     {
       "source": "/api",

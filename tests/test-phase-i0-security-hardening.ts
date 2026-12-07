@@ -7,6 +7,7 @@ process.env.NODE_ENV = "test";
 process.env.MYZKOOL_ENABLE_TEST_TOKENS = "true";
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -37,7 +38,7 @@ import {
   rotateCiphertext,
 } from "../src/utils/encryption";
 import { hashVisitorIdentity } from "../src/services/websiteBackendService";
-import { sendOtp, verifyOtp, hashOtpCode } from "../src/services/auth/otpService";
+import { sendOtp, verifyOtp, hashOtpCode, normalizeClientIp } from "../src/services/auth/otpService";
 import {
   applyLeaveRequest,
   cancelLeaveRequest,
@@ -49,7 +50,7 @@ import {
   type BillingStoreRecord,
 } from "../src/routes/razorpayRoutes";
 import { createApiApp } from "../src/apiApp";
-import { getServerlessApp } from "../api/index";
+import serverlessHandler, { getServerlessApp, normalizeServerlessRequestUrl } from "../api/index";
 
 let passed = 0;
 let failed = 0;
@@ -961,8 +962,41 @@ async function runSuite() {
     const vercelConfig = JSON.parse(fs.readFileSync(path.join(process.cwd(), "vercel.json"), "utf8"));
     const hasApiRewrite =
       Array.isArray(vercelConfig.rewrites) &&
-      vercelConfig.rewrites.some((r: any) => r.source === "/api/(.*)" && r.destination === "/api");
-    check(hasApiRewrite, "vercel.json routes /api/(.*) to serverless /api entrypoint");
+      vercelConfig.rewrites.some(
+        (r: any) => r.source === "/api/(.*)" && r.destination === "/api?__vercel_path=$1"
+      );
+    check(hasApiRewrite, "vercel.json routes /api/(.*) cleanly with __vercel_path preservation");
+
+    // Verify Vercel rewrite path restoration via serverless handler
+    check(
+      normalizeServerlessRequestUrl("/api?__vercel_path=hr/overview&status=pending") ===
+        "/api/hr/overview?status=pending",
+      "normalizeServerlessRequestUrl restores subpath and query params without leaking __vercel_path"
+    );
+
+    const rewrittenReqServer = http.createServer((req, res) => {
+      return serverlessHandler(req as any, res as any);
+    });
+    await new Promise<void>((resolve) => rewrittenReqServer.listen(0, "127.0.0.1", resolve));
+    try {
+      const addr = rewrittenReqServer.address() as any;
+      const rwUrl = `http://127.0.0.1:${addr.port}`;
+      const rwHealth = await fetch(`${rwUrl}/api?__vercel_path=health`);
+      const rwHealthJson = await rwHealth.json();
+      check(
+        rwHealth.status === 200 && rwHealthJson.status === "ok",
+        "Vercel rewritten /api?__vercel_path=health routes cleanly to Express /api/health"
+      );
+
+      const rwUnknown = await fetch(`${rwUrl}/api?__vercel_path=nonexistent/path&foo=bar`);
+      const rwUnknownJson = await rwUnknown.json();
+      check(
+        rwUnknown.status === 404 && rwUnknownJson.code === "NOT_FOUND",
+        "Vercel rewritten unknown /api subpath returns 404 JSON rather than SPA HTML"
+      );
+    } finally {
+      await new Promise<void>((resolve) => rewrittenReqServer.close(() => resolve()));
+    }
 
     const hasDistBuild =
       fs.existsSync(path.join(process.cwd(), "dist/index.html")) &&
@@ -971,6 +1005,183 @@ async function runSuite() {
       fs.existsSync(path.join(process.cwd(), "dist/sitemap.xml")) &&
       fs.existsSync(path.join(process.cwd(), "dist/server.cjs"));
     check(hasDistBuild, "Production build outputs dist/index.html, app-shell.html, 404.html, sitemap.xml, and dist/server.cjs");
+  }
+
+  // ─── D8. Phase I-0.V Corrective Security Validations ─────────────────────
+  console.log("\nD8. Phase I-0.V Corrective Hardening (Captured-only Billing, Permission Lock, Distributed OTP, Prod Guard):");
+  {
+    // 1. Razorpay 'authorized' (uncaptured) payment must NOT activate paid entitlement
+    const ordersStore = new Map<string, BillingStoreRecord>();
+    const subscriptionsStore = new Map<string, any>();
+    const webhookEventsStore = new Set<string>();
+    const rzpSecret = "rzp_secret_i0v_test";
+    process.env.RAZORPAY_KEY_ID = "rzp_test_i0v";
+    process.env.RAZORPAY_KEY_SECRET = rzpSecret;
+
+    setRazorpayTestHooks({
+      ordersStore,
+      subscriptionsStore,
+      webhookEventsStore,
+      createOrder: async (opts: any) => ({
+        id: "order_auth_only_1",
+        amount: opts.amount,
+        currency: opts.currency,
+        receipt: opts.receipt,
+        status: "created",
+      }),
+      fetchPayment: async (paymentId: string) => ({
+        id: paymentId,
+        order_id: "order_auth_only_1",
+        amount: 212282,
+        currency: "INR",
+        status: "authorized",
+        method: "card",
+      }),
+    });
+
+    try {
+      const expressMod = await import("express");
+      const testAppI0v = expressMod.default();
+      testAppI0v.use((req: any, _res, next) => {
+        req.schoolId = "school-i0v-1";
+        req.user = { id: "owner-i0v", role: "owner", school_id: "school-i0v-1" };
+        req.userRole = "owner";
+        next();
+      });
+      testAppI0v.use(createApiApp());
+
+      await withHttpServer(testAppI0v, async (baseUrl) => {
+        const createRes = await fetch(`${baseUrl}/api/create-order`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ school_id: "school-i0v-1", plan_slug: "pro", billing_cycle: "monthly" }),
+        });
+        check(createRes.status === 200, "Order created for uncaptured authorized-state test");
+
+        const sig = crypto
+          .createHmac("sha256", rzpSecret)
+          .update("order_auth_only_1|pay_auth_only_1")
+          .digest("hex");
+        const verifyAuthRes = await fetch(`${baseUrl}/api/verify-payment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            razorpay_order_id: "order_auth_only_1",
+            razorpay_payment_id: "pay_auth_only_1",
+            razorpay_signature: sig,
+          }),
+        });
+        const verifyAuthJson = await verifyAuthRes.json();
+        check(
+          verifyAuthRes.status === 409 &&
+            verifyAuthJson.verified === false &&
+            verifyAuthJson.pending_capture === true &&
+            !subscriptionsStore.has("school-i0v-1"),
+          "Uncaptured 'authorized' Razorpay payment rejected (409) without granting subscription entitlement"
+        );
+      });
+    } finally {
+      setRazorpayTestHooks(null);
+    }
+
+    // 2. Hardcoded test Razorpay key removed from frontend razorpayService.ts
+    const rzpSvcSrc = fs.readFileSync(path.join(process.cwd(), "src/services/razorpayService.ts"), "utf8");
+    check(
+      !rzpSvcSrc.includes("rzp_test_"),
+      "razorpayService.ts contains zero hardcoded Razorpay test key literals"
+    );
+
+    // 3. Repeated getRequestPermissions(req) must NOT restore removed permissions
+    const restrictedReq: any = {
+      user: {
+        id: "uid-admin-restricted",
+        role: "admin",
+        school_id: "school-r1",
+        extra_permissions: ["-students.archive", "-hr.payroll.pay"],
+      },
+      headers: { "x-school-id": "school-r1" },
+      body: {},
+      query: {},
+      params: {},
+    };
+    let nextCalled = false;
+    await requireSchoolContext(restrictedReq, createMockRes(), () => {
+      nextCalled = true;
+    });
+    const resolvedOnce = getRequestPermissions(restrictedReq);
+    // Simulate a downstream check without user.extra_permissions or repeated resolution
+    delete restrictedReq.user.extra_permissions;
+    const resolvedTwice = getRequestPermissions(restrictedReq);
+    check(
+      nextCalled &&
+        !resolvedOnce.includes("students.archive") &&
+        !resolvedOnce.includes("hr.payroll.pay") &&
+        !resolvedTwice.includes("students.archive") &&
+        !resolvedTwice.includes("hr.payroll.pay") &&
+        resolvedTwice.includes("students.read"),
+      "Repeated getRequestPermissions(req) preserves explicit restrictions without restoring defaults"
+    );
+
+    // 4. OTP IP normalization & distributed multi-IP per-mobile burst protection
+    check(
+      normalizeClientIp("::ffff:203.0.113.9, 10.0.0.1") === "203.0.113.9" &&
+        normalizeClientIp("not-an-ip") === null,
+      "normalizeClientIp extracts clean client IP and drops malformed headers"
+    );
+
+    const burstMobile = "+919111222333";
+    const purposes = ["login", "signup", "reset_pin", "verify_email", "mfa"];
+    for (let i = 0; i < 5; i++) {
+      await sendOtp(burstMobile, purposes[i], `198.51.100.${i + 1}`);
+    }
+    let mobileBurstBlocked = false;
+    try {
+      await sendOtp(burstMobile, "extra_purpose", "203.0.113.99");
+    } catch (err: any) {
+      mobileBurstBlocked = err?.code === "RATE_LIMIT_EXCEEDED";
+    }
+    check(
+      mobileBurstBlocked,
+      "sendOtp enforces per-mobile 5-request burst limit even across rotated IP addresses"
+    );
+
+    // 5. Migration 20261207050000 corrective assertions
+    const m5Sql = fs.readFileSync(
+      path.join(process.cwd(), "supabase/migrations/20261207050000_phase_i0_v_corrective_hardening.sql"),
+      "utf8"
+    );
+    check(
+      m5Sql.includes("idx_school_subscriptions_one_active_per_school") &&
+        m5Sql.includes("PAYMENT_NOT_CAPTURED") &&
+        m5Sql.includes("pg_advisory_xact_lock") &&
+        m5Sql.includes("idx_otp_requests_mobile_created"),
+      "Migration 20261207050000 enforces single-active subscription index, captured-only RPC check, and distributed OTP indexes"
+    );
+
+    // 6. Isolated DB harness refuses known production Supabase ref
+    let prodRefRejected = false;
+    try {
+      execFileSync(
+        path.resolve("node_modules/.bin/tsx.cmd"),
+        ["scripts/verify_phase_i0_isolated_db.ts"],
+        {
+          shell: true,
+          encoding: "utf8",
+          stdio: "pipe",
+          env: {
+            ...process.env,
+            MYZKOOL_ISOLATED_SUPABASE_URL: "https://nzphjfsgtkbvfrevduek.supabase.co",
+            MYZKOOL_ISOLATED_SUPABASE_ANON_KEY: "dummy",
+            MYZKOOL_ISOLATED_SUPABASE_SERVICE_ROLE_KEY: "dummy",
+            MYZKOOL_ISOLATED_ENV_CONFIRMED: "true",
+          },
+        }
+      );
+    } catch (err: any) {
+      const stderr = String(err?.stderr || err?.stdout || "");
+      prodRefRejected = stderr.includes("SAFETY ABORT");
+    }
+    check(prodRefRejected, "verify_phase_i0_isolated_db.ts aborts when pointed at production project ref");
   }
 
   console.log("\n=================================================================");

@@ -20,12 +20,25 @@ export interface OtpRecord {
   ip?: string;
 }
 
-// In-memory store for unit test resilience and fallback when Supabase is unconfigured
+// In-memory store for unit test resilience and offline fallback when Supabase is unconfigured
 const memoryOtpStore: Map<string, OtpRecord> = new Map();
 const ipRateLimitStore: Map<string, number[]> = new Map();
+const mobileRateLimitStore: Map<string, number[]> = new Map();
 
 const IP_WINDOW_MS = 15 * 60 * 1000;
 const IP_MAX_OTP_REQUESTS = 10;
+const MOBILE_WINDOW_MS = 15 * 60 * 1000;
+const MOBILE_MAX_OTP_REQUESTS = 5;
+
+export function normalizeClientIp(rawIp?: string | null): string | null {
+  if (!rawIp || typeof rawIp !== 'string') return null;
+  const firstHop = rawIp.split(',')[0]?.trim() || '';
+  const cleaned = firstHop.replace(/^::ffff:/i, '');
+  // Validate basic IPv4 or IPv6 format so Postgres INET cast never fails on untrusted headers
+  const isIpv4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(cleaned);
+  const isIpv6 = /^[0-9a-fA-F:]{2,45}$/.test(cleaned) && cleaned.includes(':');
+  return isIpv4 || isIpv6 ? cleaned : null;
+}
 
 function getOtpSalt(): string {
   const explicitSalt = process.env.OTP_SALT?.trim();
@@ -85,10 +98,11 @@ export async function sendOtp(
   ip?: string
 ): Promise<{ success: boolean; id: string; message: string; codeForTest?: string }> {
   const now = Date.now();
+  const normalizedIp = normalizeClientIp(ip);
 
-  // 0. Per-IP abuse throttling
-  if (ip) {
-    const recent = (ipRateLimitStore.get(ip) || []).filter((ts) => now - ts < IP_WINDOW_MS);
+  // 0. Per-IP abuse throttling (defense-in-depth alongside distributed PostgreSQL create_otp_request limits)
+  if (normalizedIp) {
+    const recent = (ipRateLimitStore.get(normalizedIp) || []).filter((ts) => now - ts < IP_WINDOW_MS);
     if (recent.length >= IP_MAX_OTP_REQUESTS) {
       throw {
         code: 'RATE_LIMIT_EXCEEDED',
@@ -96,7 +110,17 @@ export async function sendOtp(
       };
     }
     recent.push(now);
-    ipRateLimitStore.set(ip, recent);
+    ipRateLimitStore.set(normalizedIp, recent);
+  }
+
+  // 0b. Per-mobile burst protection (mitigates distributed multi-IP / serverless cold-start abuse)
+  const mobileKey = mobile.trim();
+  const recentMobile = (mobileRateLimitStore.get(mobileKey) || []).filter((ts) => now - ts < MOBILE_WINDOW_MS);
+  if (recentMobile.length >= MOBILE_MAX_OTP_REQUESTS) {
+    throw {
+      code: 'RATE_LIMIT_EXCEEDED',
+      message: 'Too many OTP requests for this mobile number. Please try again later.',
+    };
   }
 
   // 1. Resend throttle check (60 seconds)
@@ -121,7 +145,7 @@ export async function sendOtp(
   const expiresAt = new Date(now + AUTH_LIMITS.OTP_EXPIRY_MS).toISOString();
   const id = crypto.randomUUID();
 
-  // If Supabase is connected, persist via privileged SECURITY DEFINER RPC (otp_requests has zero client table access)
+  // If Supabase is connected, persist via privileged SECURITY DEFINER RPC (enforces distributed limits in Postgres)
   if (isSupabaseConfigured) {
     const { data: rpcData, error: rpcErr } = await supabase.rpc('create_otp_request', {
       p_id: id,
@@ -129,7 +153,7 @@ export async function sendOtp(
       p_purpose: purpose,
       p_code_hash: codeHash,
       p_expires_at: expiresAt,
-      p_ip: ip || null,
+      p_ip: normalizedIp,
     });
     if (rpcErr) {
       if (rpcErr.message?.includes('RESEND_THROTTLED')) {
@@ -163,9 +187,11 @@ export async function sendOtp(
     expires_at: expiresAt,
     verified_at: null,
     created_at: new Date(now).toISOString(),
-    ip,
+    ip: normalizedIp || undefined,
   };
 
+  recentMobile.push(now);
+  mobileRateLimitStore.set(mobileKey, recentMobile);
   memoryOtpStore.set(id, record);
 
   // 3. Dispatch via SMS Adapter

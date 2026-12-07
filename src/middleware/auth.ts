@@ -103,6 +103,7 @@ export async function requireSchoolContext(req: Request, res: Response, next: Ne
         };
         req.userRole = req.user.role;
         req.userPermissions = resolveEffectivePermissions(testRole);
+        (req as any).resolvedUserPermissions = true;
         return next();
       }
 
@@ -115,6 +116,7 @@ export async function requireSchoolContext(req: Request, res: Response, next: Ne
         req.schoolId = (req as any).user.school_id;
         req.userRole = mockRole;
         req.userPermissions = resolveEffectivePermissions(mockRole, mockExtra);
+        (req as any).resolvedUserPermissions = true;
         return next();
       }
 
@@ -177,6 +179,7 @@ export async function requireSchoolContext(req: Request, res: Response, next: Ne
     req.schoolId = access.schoolId;
     req.userRole = access.role;
     req.userPermissions = resolveEffectivePermissions(access.role, access.extraPermissions);
+    (req as any).resolvedUserPermissions = true;
 
     next();
   } catch (error: any) {

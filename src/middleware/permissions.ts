@@ -33,17 +33,23 @@ export function getRequestPermissions(req: Request): string[] {
     return [];
   }
 
+  // If middleware already resolved canonical effective permissions (including explicit restrictions),
+  // return the sanitized resolved set directly without re-seeding role defaults that would restore removals.
+  if ((req as any).resolvedUserPermissions === true && Array.isArray((req as any).userPermissions)) {
+    return filterValidPermissions((req as any).userPermissions);
+  }
+
   const extraFromUser = Array.isArray((req as any).user?.extra_permissions)
     ? ((req as any).user.extra_permissions as string[])
     : [];
+  if (extraFromUser.length > 0) {
+    return resolveEffectivePermissions(role, extraFromUser);
+  }
+
   const extraFromReq = Array.isArray((req as any).userPermissions)
     ? ((req as any).userPermissions as string[])
     : [];
-
-  // Combine additions from both sources first, then apply explicit restrictions from user.extra_permissions last
-  // so that explicit restrictions always override defaults/cached req.userPermissions.
-  const combinedExtras = [...extraFromReq, ...extraFromUser];
-  return resolveEffectivePermissions(role, combinedExtras);
+  return resolveEffectivePermissions(role, extraFromReq);
 }
 
 /**

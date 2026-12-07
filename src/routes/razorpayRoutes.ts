@@ -576,11 +576,24 @@ export async function handleVerifyPayment(req: Request, res: Response): Promise<
       return;
     }
 
-    if (!["captured", "authorized"].includes(String(rzpPayment.status || "").toLowerCase())) {
-      res.status(400).json({
+    const paymentStatus = String(rzpPayment.status || "").toLowerCase();
+    if (paymentStatus !== "captured") {
+      const isAuthorizedPendingCapture = paymentStatus === "authorized" || paymentStatus === "authorised";
+      if (isAuthorizedPendingCapture && isIsolatedTestMode() && activeTestHooks?.ordersStore) {
+        const storedOrder = activeTestHooks.ordersStore.get(effectiveOrderId);
+        if (storedOrder && storedOrder.status === "created") {
+          storedOrder.status = "authorised";
+          storedOrder.payment_id = effectivePaymentId;
+        }
+      }
+      res.status(isAuthorizedPendingCapture ? 409 : 400).json({
         success: false,
         verified: false,
-        error: `Payment is not in captured or authorized status (current status: ${rzpPayment.status}).`,
+        pending_capture: isAuthorizedPendingCapture,
+        payment_status: rzpPayment.status,
+        error: isAuthorizedPendingCapture
+          ? "Payment is authorized by bank but not yet captured. Entitlement activates only after payment capture completes."
+          : `Payment is not in captured status (current status: ${rzpPayment.status}).`,
       });
       return;
     }
@@ -686,6 +699,7 @@ export async function handleVerifyPayment(req: Request, res: Response): Promise<
         p_verified_amount_paise: Number(rzpPayment.amount),
         p_verified_currency: String(rzpPayment.currency || "INR").toUpperCase(),
         p_payment_method: String(rzpPayment.method || "card"),
+        p_verified_status: paymentStatus,
       });
 
       if (rpcErr) {
