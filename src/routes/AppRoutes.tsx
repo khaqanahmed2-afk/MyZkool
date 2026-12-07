@@ -127,6 +127,24 @@ const AttendanceHistory = lazy(() => import("../pages/admin/attendance/Attendanc
 const AttendanceReports = lazy(() => import("../pages/admin/attendance/AttendanceReports"));
 const AttendanceSettingsPage = lazy(() => import("../pages/admin/attendance/AttendanceSettingsPage"));
 
+// Staff & HR Management Module
+const HrOverviewPage = lazy(() => import("../pages/admin/hr/HrOverviewPage"));
+const StaffDirectoryPage = lazy(() => import("../pages/admin/hr/StaffDirectoryPage"));
+const StaffOnboardingWizardPage = lazy(() => import("../pages/admin/hr/StaffOnboardingWizardPage"));
+const StaffProfilePage = lazy(() => import("../pages/admin/hr/StaffProfilePage"));
+const HrOrganizationPage = lazy(() => import("../pages/admin/hr/HrOrganizationPage"));
+const HrAttendancePage = lazy(() => import("../pages/admin/hr/HrAttendancePage"));
+const HrLeavesPage = lazy(() => import("../pages/admin/hr/HrLeavesPage"));
+const HrPayrollPage = lazy(() => import("../pages/admin/hr/HrPayrollPage"));
+const HrPayrollRunDetailPage = lazy(() => import("../pages/admin/hr/HrPayrollRunDetailPage"));
+const HrPayslipViewPage = lazy(() => import("../pages/admin/hr/HrPayslipViewPage"));
+const HrDocumentsPage = lazy(() => import("../pages/admin/hr/HrDocumentsPage"));
+const HrIdCardsPage = lazy(() => import("../pages/admin/hr/HrIdCardsPage"));
+const HrAccessManagementPage = lazy(() => import("../pages/admin/hr/HrAccessManagementPage"));
+const HrReportsPage = lazy(() => import("../pages/admin/hr/HrReportsPage"));
+const HrSettingsPage = lazy(() => import("../pages/admin/hr/HrSettingsPage"));
+const StaffCardVerificationPage = lazy(() => import("../pages/public/StaffCardVerificationPage"));
+
 // Website Management Module
 const WebsiteOverviewPage = lazy(() => import("../pages/admin/website/WebsiteOverviewPage"));
 const WebsiteEditorPage = lazy(() => import("../pages/admin/website/WebsiteEditorPage"));
@@ -200,6 +218,7 @@ export default function AppRoutes() {
           <Route path="/login" element={<Login />} />
           <Route path="/verify" element={<Verify />} />
           <Route path="/verify/student/:token" element={<StudentCardVerificationPage />} />
+          <Route path="/verify/staff/:token" element={<StaffCardVerificationPage />} />
           <Route path="/reset-password" element={<ResetPassword />} />
 
           {/* Onboarding (protected, pre-onboarding & additional school registration) */}
@@ -275,7 +294,7 @@ export default function AppRoutes() {
             path="/admin"
             element={
               <ProtectedRoute
-                allowedRoles={["school_admin", "super_admin", "owner", "admin", "teacher", "exam_controller"]}
+                allowedRoles={["school_admin", "super_admin", "owner", "admin", "teacher", "accountant", "exam_controller"]}
                 requireCompletedOnboarding={true}
               >
                 <AdminShell />
@@ -380,11 +399,30 @@ export default function AppRoutes() {
             <Route path="examinations/report-cards" element={<ReportCardsPage />} />
             <Route path="examinations/reports" element={<ExamReportsPage />} />
 
-            <Route path="staff" element={<ModulePlaceholder />} />
+            {/* Staff & HR Management Module */}
+            <Route path="hr" element={<HrOverviewPage />} />
+            <Route path="hr/staff" element={<StaffDirectoryPage />} />
+            <Route path="hr/staff/new" element={<StaffOnboardingWizardPage />} />
+            <Route path="hr/staff/:staffId" element={<StaffProfilePage />} />
+            <Route path="hr/staff/:staffId/edit" element={<StaffOnboardingWizardPage />} />
+            <Route path="hr/organization" element={<HrOrganizationPage />} />
+            <Route path="hr/attendance" element={<HrAttendancePage />} />
+            <Route path="hr/leaves" element={<HrLeavesPage />} />
+            <Route path="hr/payroll" element={<HrPayrollPage />} />
+            <Route path="hr/payroll/:payrollId" element={<HrPayrollRunDetailPage />} />
+            <Route path="hr/payroll/payslip/:payslipId" element={<HrPayslipViewPage />} />
+            <Route path="hr/documents" element={<HrDocumentsPage />} />
+            <Route path="hr/id-cards" element={<HrIdCardsPage />} />
+            <Route path="hr/access" element={<HrAccessManagementPage />} />
+            <Route path="hr/reports" element={<HrReportsPage />} />
+            <Route path="hr/settings" element={<HrSettingsPage />} />
+            <Route path="staff" element={<Navigate to="/admin/hr/staff" replace />} />
             <Route path="timetable" element={<Navigate to="/admin/academics/timetable" replace />} />
             <Route path="exams" element={<Navigate to="/admin/examinations" replace />} />
-            <Route path="communication" element={<ModulePlaceholder />} />
-            <Route path="library" element={<ModulePlaceholder />} />
+            <Route path="communication" element={<Navigate to="/admin" replace />} />
+            <Route path="communication/*" element={<Navigate to="/admin" replace />} />
+            <Route path="library" element={<Navigate to="/admin" replace />} />
+            <Route path="library/*" element={<Navigate to="/admin" replace />} />
             <Route path="inventory" element={<ModulePlaceholder />} />
             <Route path="reports" element={<ModulePlaceholder />} />
             <Route path="settings" element={<SchoolSettingsPage />} />

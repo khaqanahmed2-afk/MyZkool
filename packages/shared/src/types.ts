@@ -106,4 +106,22 @@ export type PermissionKey =
   | 'exams.grading.manage'
   | 'exams.results.publish'
   | 'exams.report_cards.manage'
-  | 'exams.reports.view';
+  | 'exams.reports.view'
+  // Staff & HR permissions
+  | 'hr.read'
+  | 'hr.staff.manage'
+  | 'hr.organization.manage'
+  | 'hr.attendance.read'
+  | 'hr.attendance.manage'
+  | 'hr.leaves.apply'
+  | 'hr.leaves.approve'
+  | 'hr.payroll.read'
+  | 'hr.payroll.manage'
+  | 'hr.payroll.pay'
+  | 'hr.documents.read'
+  | 'hr.documents.manage'
+  | 'hr.id_cards.manage'
+  | 'hr.access.manage'
+  | 'hr.reports.view'
+  | 'hr.settings.manage'
+  | 'hr.sensitive.view';

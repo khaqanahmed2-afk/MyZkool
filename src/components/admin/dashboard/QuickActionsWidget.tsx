@@ -6,7 +6,6 @@ import {
   IndianRupee,
   Receipt,
   Bus,
-  Send,
   ClipboardList,
   BarChart3,
   Zap,
@@ -47,13 +46,6 @@ const QUICK_ACTIONS = [
     href: "/admin/transport/assign",
     iconBg: "bg-teal-50 border border-teal-100",
     iconColor: "text-[#0D9488]",
-  },
-  {
-    label: "Send Notification",
-    icon: Send,
-    href: "/admin/communication",
-    iconBg: "bg-sky-50 border border-sky-100",
-    iconColor: "text-[#0284C7]",
   },
   {
     label: "Create Examination",
