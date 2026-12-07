@@ -188,8 +188,10 @@ export const MasterAdminAuthProvider: React.FC<{ children: React.ReactNode }> = 
 
           sessionToken = data.session.access_token;
         } else {
-          // Dev / local testing fallback
-          sessionToken = `test-token-admin:${cleanEmail}`;
+          const msg = "Platform authentication service is not configured.";
+          setError(msg);
+          setLoading(false);
+          return { success: false, error: msg };
         }
 
         // Establish session with Express Master Admin backend

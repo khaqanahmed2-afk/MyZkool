@@ -7,6 +7,7 @@
 import crypto from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase as defaultSupabase } from "../lib/supabase";
+import { getAnalyticsHashSecret } from "../utils/encryption";
 import {
   sanitizePlainText,
   sanitizeMultilineText,
@@ -975,10 +976,10 @@ export function buildWebsiteRobotsTxt(params: { baseUrl: string; allowIndexing: 
 }
 
 export function hashVisitorIdentity(ip: string, userAgent: string, schoolId: string): string {
-  const salt = process.env.APP_MASTER_KEY || "myzkool-analytics-salt";
+  const secret = getAnalyticsHashSecret();
   return crypto
-    .createHash("sha256")
-    .update(`${salt}:${schoolId}:${ip}:${userAgent.slice(0, 60)}`)
+    .createHmac("sha256", secret)
+    .update(`${schoolId}:${ip}:${userAgent.slice(0, 60)}`)
     .digest("hex")
     .slice(0, 24);
 }

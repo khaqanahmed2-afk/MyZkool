@@ -234,7 +234,13 @@ async function run() {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const serverProc = spawn("node", ["dist/server.cjs"], {
-    env: { ...process.env, NODE_ENV: "production", PORT: String(port) },
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      PORT: String(port),
+      APP_MASTER_KEY:
+        process.env.APP_MASTER_KEY || Buffer.alloc(32, 0x42).toString("base64"),
+    },
     stdio: "pipe",
   });
 

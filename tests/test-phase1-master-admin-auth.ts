@@ -2,6 +2,9 @@
  * Automated Verification Suite: Phase 1 — Master Admin Auth, RBAC & Security Foundation
  */
 
+process.env.NODE_ENV = "test";
+process.env.MYZKOOL_ENABLE_TEST_TOKENS = "true";
+
 import {
   resolvePlatformAdminByAuthId,
   verifyMasterAdminToken,
@@ -252,6 +255,60 @@ async function runPhase1Tests() {
     const logs = await getPlatformAuditLogs({ limit: 10, action: "school.suspend" });
     assert(logs.length > 0, "Audit logs can be retrieved by action filter");
     assert(logs[0].resource_id === "school-123", "Retrieved audit log contains target resource ID");
+  }
+
+  // ─── Test Group 5: Phase I-0 Security Hardening Regression Checks ─────────
+  console.log("\nGroup 5: Phase I-0 Security Hardening (No Bypass / No Auto-Provision)");
+
+  {
+    // 5.1 Email auto-provisioning removed even in test mode
+    const autoProvisioned = await resolvePlatformAdminByAuthId(
+      "nonexistent-uuid",
+      "some-token",
+      "admin@myzkool.in"
+    );
+    assert(autoProvisioned === null, "Email prefix admin@myzkool.in no longer auto-provisions super_admin");
+
+    const ownerEmailFallback = await resolvePlatformAdminByAuthId(
+      "nonexistent-uuid-2",
+      "some-token",
+      "myzkool.official@gmail.com"
+    );
+    assert(ownerEmailFallback === null, "Configured email does not auto-provision without DB/test registry");
+
+    // 5.2 test-token- strictly rejected in production / development / unset NODE_ENV
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevTestTokens = process.env.MYZKOOL_ENABLE_TEST_TOKENS;
+    try {
+      process.env.NODE_ENV = "production";
+      delete process.env.MYZKOOL_ENABLE_TEST_TOKENS;
+      const reqProd: any = { headers: { authorization: "Bearer test-token-auth-uuid-super:super@myzkool.com" } };
+      const resProd = createMockResponse();
+      let prodNext = false;
+      await verifyMasterAdminToken(reqProd, resProd, () => { prodNext = true; });
+      assert(!prodNext, "Production rejects Bearer test-token- without calling next()");
+      assert(resProd.statusCode === 401, "Production returns 401 for Bearer test-token-");
+
+      process.env.NODE_ENV = "development";
+      const reqDev: any = { headers: { authorization: "Bearer test-token-auth-uuid-super:super@myzkool.com" } };
+      const resDev = createMockResponse();
+      let devNext = false;
+      await verifyMasterAdminToken(reqDev, resDev, () => { devNext = true; });
+      assert(!devNext, "Development rejects Bearer test-token- without calling next()");
+      assert(resDev.statusCode === 401, "Development returns 401 for Bearer test-token-");
+
+      // 5.3 registerMockPlatformAdmin throws outside NODE_ENV=test
+      let threwOutsideTest = false;
+      try {
+        registerMockPlatformAdmin(superAdminUser);
+      } catch {
+        threwOutsideTest = true;
+      }
+      assert(threwOutsideTest, "registerMockPlatformAdmin rejects registration outside NODE_ENV=test");
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      if (prevTestTokens !== undefined) process.env.MYZKOOL_ENABLE_TEST_TOKENS = prevTestTokens;
+    }
   }
 
   console.log("\n==========================================================");

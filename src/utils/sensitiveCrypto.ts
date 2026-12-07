@@ -21,9 +21,27 @@ const getEnvVar = (key: string): string | undefined => {
   return undefined;
 };
 
-// Default keys for development / test fallback
-const DEFAULT_AES_KEY = getEnvVar("AADHAAR_ENCRYPTION_KEY") || "myzkool-aadhaar-master-key-32b!!";
-const DEFAULT_HMAC_KEY = getEnvVar("AADHAAR_HMAC_KEY") || "myzkool-aadhaar-hmac-salt-key-256";
+// Keys for Aadhaar encryption & HMAC search hashing.
+// Production server code must explicitly configure AADHAAR_ENCRYPTION_KEY / AADHAAR_HMAC_KEY (never fallback).
+function resolveAesKey(): string {
+  const configured = getEnvVar("AADHAAR_ENCRYPTION_KEY") || getEnvVar("APP_MASTER_KEY");
+  if (configured) return configured;
+  const isNodeProd = typeof window === "undefined" && typeof process !== "undefined" && process?.env?.NODE_ENV === "production";
+  if (isNodeProd) {
+    throw new Error("FATAL SECURITY ERROR: AADHAAR_ENCRYPTION_KEY or APP_MASTER_KEY is required in server production.");
+  }
+  return "myzkool-aadhaar-master-key-32b!!";
+}
+
+function resolveHmacKey(): string {
+  const configured = getEnvVar("AADHAAR_HMAC_KEY") || getEnvVar("APP_MASTER_KEY");
+  if (configured) return configured;
+  const isNodeProd = typeof window === "undefined" && typeof process !== "undefined" && process?.env?.NODE_ENV === "production";
+  if (isNodeProd) {
+    throw new Error("FATAL SECURITY ERROR: AADHAAR_HMAC_KEY or APP_MASTER_KEY is required in server production.");
+  }
+  return "myzkool-aadhaar-hmac-salt-key-256";
+}
 
 // Helper utilities for byte conversions (Browser + Node safe)
 function utf8ToBytes(str: string): Uint8Array {
@@ -467,7 +485,7 @@ function deriveKey(secret: string): Uint8Array {
  */
 export function encryptSensitive(
   plaintext: string,
-  secretKey: string = DEFAULT_AES_KEY
+  secretKey: string = resolveAesKey()
 ): { payload: EncryptedPayload; packed: string; buffer: Buffer | Uint8Array } {
   const keyBytes = deriveKey(secretKey);
   const iv = randomBytes(12); // 96-bit IV recommended for GCM
@@ -500,7 +518,7 @@ export function encryptSensitive(
  */
 export function decryptSensitive(
   input: EncryptedPayload | string | Buffer | Uint8Array,
-  secretKey: string = DEFAULT_AES_KEY
+  secretKey: string = resolveAesKey()
 ): string {
   const keyBytes = deriveKey(secretKey);
 
@@ -552,7 +570,7 @@ export function decryptSensitive(
  */
 export function hashAadhaar(
   rawAadhaar: string,
-  hmacKey: string = DEFAULT_HMAC_KEY
+  hmacKey: string = resolveHmacKey()
 ): string {
   const clean = rawAadhaar.replace(/[\s-]/g, "");
   const keyBytes = utf8ToBytes(hmacKey);

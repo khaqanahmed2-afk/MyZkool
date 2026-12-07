@@ -138,10 +138,9 @@ schoolAuthRouter.post("/switch", async (req: Request, res: Response) => {
 
     const membership = resolution.membershipsBySchoolId.get(targetSchoolId)!;
 
-    const { error: updateErr } = await auth.reqClient
-      .from("profiles")
-      .update({ school_id: targetSchoolId, updated_at: new Date().toISOString() })
-      .eq("auth_id", auth.user.id);
+    const { error: updateErr } = await auth.reqClient.rpc("set_active_school", {
+      p_school_id: targetSchoolId,
+    });
 
     if (updateErr) {
       res.status(500).json({

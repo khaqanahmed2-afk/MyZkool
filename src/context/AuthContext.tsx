@@ -126,13 +126,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
                 .maybeSingle();
               if (createdSchool?.id) {
                 resolvedSchoolId = createdSchool.id;
-                const profileUpdatePayload = { school_id: resolvedSchoolId };
-                await supabase
-                  .from("profiles")
-                  .update(profileUpdatePayload)
-                  .eq("auth_id", authUser.id);
-              } else if (authUser.user_metadata?.school_id) {
-                resolvedSchoolId = authUser.user_metadata.school_id;
+                await supabase.rpc("set_active_school", {
+                  p_school_id: resolvedSchoolId,
+                });
               }
             }
 
@@ -144,7 +140,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
                 dbProfile.full_name ||
                 authUser.user_metadata?.full_name ||
                 "School Administrator",
-              role: (dbProfile.role || authUser.user_metadata?.role || "school_admin") as UserRole,
+              role: (dbProfile.role || "member") as UserRole,
               school_id: resolvedSchoolId,
               phone: dbProfile.phone,
               onboarding_completed: Boolean(dbProfile.onboarding_completed),
@@ -158,16 +154,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         console.warn("Notice: resolving database profile encountered an issue:", err);
       }
 
-      // Default safe fallback from Supabase user metadata
-      // Ensure that super_admin cannot be assigned through user metadata tampering
-      let assignedRole: UserRole =
-        (authUser.user_metadata?.role as UserRole) || "school_admin";
-      if (assignedRole === "super_admin") {
-        assignedRole = "school_admin";
-      }
-
-      let fallbackSchoolId = authUser.user_metadata?.school_id || null;
-      if (!fallbackSchoolId && isSupabaseConfigured) {
+      // Safe fallback: never trust client user_metadata for role or school_id authorization
+      let assignedRole: UserRole = "school_admin";
+      let fallbackSchoolId: string | null = null;
+      if (isSupabaseConfigured) {
         try {
           const { data: createdSchool } = await supabase
             .from("schools")
@@ -180,7 +170,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         } catch {}
       }
 
-      // Ensure a corresponding row exists in profiles table for RLS checks
+      // Ensure a corresponding row exists in profiles table (safe non-authorization fields only)
       if (isSupabaseConfigured && authUser.id && authUser.email) {
         try {
           const profileUpsertPayload = {
@@ -190,8 +180,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
               authUser.user_metadata?.full_name ||
               authUser.email.split("@")[0] ||
               "School Administrator",
-            role: assignedRole,
-            school_id: fallbackSchoolId,
             onboarding_completed: Boolean(
               authUser.user_metadata?.onboarding_completed,
             ),
@@ -203,10 +191,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
             .from("profiles")
             .upsert(
               profileUpsertPayload,
-              { onConflict: "auth_id" },
+              { onConflict: "auth_id", ignoreDuplicates: true },
             )
             .select()
             .maybeSingle();
+
+          if (fallbackSchoolId && (!createdProfile?.school_id)) {
+            await supabase.rpc("set_active_school", {
+              p_school_id: fallbackSchoolId,
+            });
+          }
 
           if (createdProfile) {
             return {
@@ -773,17 +767,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
                 };
               }
             } catch {
-              // Fallback to direct authenticated profile update if backend API unreachable
-              await supabase
-                .from("profiles")
-                .update({ school_id: newSchoolId })
-                .eq("auth_id", user.id);
+              // Fallback to verified SECURITY DEFINER RPC if backend API unreachable
+              await supabase.rpc("set_active_school", {
+                p_school_id: newSchoolId,
+              });
             }
           } else {
-            await supabase
-              .from("profiles")
-              .update({ school_id: newSchoolId })
-              .eq("auth_id", user.id);
+            await supabase.rpc("set_active_school", {
+              p_school_id: newSchoolId,
+            });
           }
         }
 

@@ -7,11 +7,14 @@
  * 3. On success, sends { razorpay_order_id, razorpay_payment_id, razorpay_signature } to backend /api/verify-payment
  */
 
+import { supabase, isSupabaseConfigured } from "../lib/supabase";
+
 export interface CreateOrderRequest {
   amount: number; // in paise (e.g. 10000 = ₹100.00)
   currency?: string; // defaults to "INR"
   receipt?: string;
   notes?: Record<string, string>;
+  parent_session_token?: string;
 }
 
 export interface CreateOrderResponse {
@@ -29,6 +32,7 @@ export interface VerifyPaymentRequest {
   razorpay_order_id: string;
   razorpay_payment_id: string;
   razorpay_signature: string;
+  parent_session_token?: string;
 }
 
 export interface VerifyPaymentResponse {
@@ -54,6 +58,7 @@ export interface RazorpayCheckoutOptions {
     contact?: string;
   };
   themeColor?: string;
+  parentSessionToken?: string;
   onSuccess?: (verifyResult: VerifyPaymentResponse, paymentData: VerifyPaymentRequest) => void;
   onError?: (errorMessage: string, rawError?: any) => void;
   onDismiss?: () => void;
@@ -104,12 +109,28 @@ export function loadRazorpayCheckoutScript(): Promise<boolean> {
  * and safe error parsing that never crashes with 'Unexpected end of JSON input'.
  */
 async function postApiJson<T>(endpoint: string, payload: any): Promise<T> {
+  let authHeader: string | undefined;
+  if (isSupabaseConfigured) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (data?.session?.access_token) {
+        authHeader = `Bearer ${data.session.access_token}`;
+      }
+    } catch {
+      // Non-fatal for parent session token flows
+    }
+  }
+
   const tryFetch = async (url: string) => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (authHeader) {
+      headers.Authorization = authHeader;
+    }
     return fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers,
       body: JSON.stringify(payload),
     });
   };
@@ -233,6 +254,7 @@ export async function initiateRazorpayCheckout(
       currency: options.currency || "INR",
       receipt: options.receipt,
       notes: options.notes,
+      parent_session_token: options.parentSessionToken,
     });
   } catch (err: any) {
     const msg = err.message || "Failed to create order on server.";
@@ -264,6 +286,7 @@ export async function initiateRazorpayCheckout(
           razorpay_order_id: response.razorpay_order_id,
           razorpay_payment_id: response.razorpay_payment_id,
           razorpay_signature: response.razorpay_signature,
+          parent_session_token: options.parentSessionToken,
         });
 
         if (verificationResult.success) {

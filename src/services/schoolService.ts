@@ -803,12 +803,18 @@ export async function saveSchoolProfile({
         }
       }
 
-      // Bind school_id to the user's profile only during initial primary school onboarding
+      // Bind school_id to the user's profile via authorized RPC only during initial primary school onboarding
       if (shouldSyncProfile) {
         try {
           if (userId) {
+            const { error: bindErr } = await supabase.rpc("set_active_school", {
+              p_school_id: schoolRecord.id,
+            });
+            if (bindErr) {
+              console.warn("Notice: set_active_school RPC error:", bindErr.message);
+            }
+
             const profileUpdatePayload = {
-              school_id: schoolRecord.id,
               onboarding_completed: false,
               current_onboarding_step: "/onboarding/academics",
               updated_at: timestamp,
@@ -823,7 +829,7 @@ export async function saveSchoolProfile({
               console.warn("Notice: profiles update error:", updateErr.message);
             }
 
-            // If no row existed yet, safely upsert with full mandatory details
+            // If no row existed yet, safely upsert non-authorization fields then bind school
             if (!updateErr && (!updatedRows || updatedRows.length === 0)) {
               const { data: authData } = await supabase.auth.getUser();
               const authUser = authData?.user;
@@ -834,15 +840,17 @@ export async function saveSchoolProfile({
                   authUser?.user_metadata?.full_name ||
                   authUser?.email?.split("@")[0] ||
                   "School Administrator",
-                school_id: schoolRecord.id,
                 onboarding_completed: false,
                 current_onboarding_step: "/onboarding/academics",
                 updated_at: timestamp,
               };
               await supabase.from("profiles").upsert(
                 profileUpsertPayload,
-                { onConflict: "auth_id" }
+                { onConflict: "auth_id", ignoreDuplicates: true }
               );
+              await supabase.rpc("set_active_school", {
+                p_school_id: schoolRecord.id,
+              });
             }
           }
         } catch (profileErr) {

@@ -160,8 +160,7 @@ export async function resolveVerifiedAuthorizedSchools(
     client
       .from("school_members")
       .select("school_id, role, extra_permissions, active")
-      .eq("user_id", userId)
-      .eq("active", true),
+      .eq("user_id", userId),
     client
       .from("profiles")
       .select("school_id, role, custom_permissions")
@@ -172,6 +171,7 @@ export async function resolveVerifiedAuthorizedSchools(
   const schoolById = new Map<string, School>();
   const roleBySchoolId = new Map<string, { role: string; extra: string[]; source: "owner" | "member" | "profile" }>();
   const verifiedSchoolIds = new Set<string>();
+  const revokedSchoolIds = new Set<string>();
 
   if (ownedRes.status === "fulfilled" && !ownedRes.value.error && Array.isArray(ownedRes.value.data)) {
     for (const row of ownedRes.value.data as School[]) {
@@ -190,7 +190,13 @@ export async function resolveVerifiedAuthorizedSchools(
       extra_permissions?: string[];
       active?: boolean;
     }>) {
-      if (row?.school_id && row.active !== false) {
+      if (!row?.school_id) continue;
+      if (row.active === false) {
+        // Explicit revocation in school_members must block fallback to profiles.school_id
+        revokedSchoolIds.add(row.school_id);
+        continue;
+      }
+      if (row.active === true) {
         verifiedSchoolIds.add(row.school_id);
         if (!roleBySchoolId.has(row.school_id)) {
           roleBySchoolId.set(row.school_id, {
@@ -217,7 +223,7 @@ export async function resolveVerifiedAuthorizedSchools(
     profileExtraPermissions = Array.isArray(profile.custom_permissions)
       ? profile.custom_permissions
       : [];
-    if (profile.school_id) {
+    if (profile.school_id && !revokedSchoolIds.has(profile.school_id)) {
       profileDefaultSchoolId = profile.school_id;
       verifiedSchoolIds.add(profile.school_id);
       if (!roleBySchoolId.has(profile.school_id)) {

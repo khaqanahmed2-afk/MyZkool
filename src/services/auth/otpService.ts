@@ -22,15 +22,49 @@ export interface OtpRecord {
 
 // In-memory store for unit test resilience and fallback when Supabase is unconfigured
 const memoryOtpStore: Map<string, OtpRecord> = new Map();
+const ipRateLimitStore: Map<string, number[]> = new Map();
+
+const IP_WINDOW_MS = 15 * 60 * 1000;
+const IP_MAX_OTP_REQUESTS = 10;
+
+function getOtpSalt(): string {
+  const explicitSalt = process.env.OTP_SALT?.trim();
+  if (explicitSalt) {
+    return explicitSalt;
+  }
+
+  const masterKey = process.env.APP_MASTER_KEY?.trim();
+  if (masterKey) {
+    // Domain-separated key derivation so OTP hashing never shares raw APP_MASTER_KEY directly
+    return crypto
+      .createHmac('sha256', Buffer.from(masterKey, 'utf8'))
+      .update('myzkool-otp-domain-v1')
+      .digest('hex');
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'FATAL SECURITY ERROR: OTP_SALT or APP_MASTER_KEY must be configured in production.'
+    );
+  }
+
+  return 'myzkool-dev-otp-salt-nonprod';
+}
+
+function timingSafeHexEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
 
 /**
- * Creates SHA-256 hash of (mobile + purpose + code + salt)
+ * Creates SHA-256 HMAC/hash of (mobile + purpose + code) using server salt
  */
 export function hashOtpCode(mobile: string, purpose: string, code: string): string {
-  const salt = process.env.OTP_SALT || 'myzkool-otp-hash-salt-2026';
+  const salt = getOtpSalt();
   return crypto
-    .createHash('sha256')
-    .update(`${mobile}:${purpose}:${code}:${salt}`)
+    .createHmac('sha256', salt)
+    .update(`${mobile}:${purpose}:${code}`)
     .digest('hex');
 }
 
@@ -38,7 +72,7 @@ export function hashOtpCode(mobile: string, purpose: string, code: string): stri
  * Generates a cryptographically random 6-digit OTP code
  */
 export function generateOtpCode(): string {
-  const num = crypto.randomInt(100000, 999999);
+  const num = crypto.randomInt(100000, 1000000);
   return num.toString();
 }
 
@@ -51,6 +85,19 @@ export async function sendOtp(
   ip?: string
 ): Promise<{ success: boolean; id: string; message: string; codeForTest?: string }> {
   const now = Date.now();
+
+  // 0. Per-IP abuse throttling
+  if (ip) {
+    const recent = (ipRateLimitStore.get(ip) || []).filter((ts) => now - ts < IP_WINDOW_MS);
+    if (recent.length >= IP_MAX_OTP_REQUESTS) {
+      throw {
+        code: 'RATE_LIMIT_EXCEEDED',
+        message: 'Too many OTP requests from this network. Please try again later.',
+      };
+    }
+    recent.push(now);
+    ipRateLimitStore.set(ip, recent);
+  }
 
   // 1. Resend throttle check (60 seconds)
   const existing = Array.from(memoryOtpStore.values())
@@ -74,6 +121,39 @@ export async function sendOtp(
   const expiresAt = new Date(now + AUTH_LIMITS.OTP_EXPIRY_MS).toISOString();
   const id = crypto.randomUUID();
 
+  // If Supabase is connected, persist via privileged SECURITY DEFINER RPC (otp_requests has zero client table access)
+  if (isSupabaseConfigured) {
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('create_otp_request', {
+      p_id: id,
+      p_mobile: mobile,
+      p_purpose: purpose,
+      p_code_hash: codeHash,
+      p_expires_at: expiresAt,
+      p_ip: ip || null,
+    });
+    if (rpcErr) {
+      if (rpcErr.message?.includes('RESEND_THROTTLED')) {
+        throw {
+          code: 'RESEND_THROTTLED',
+          message: 'Please wait before requesting a new OTP.',
+        };
+      }
+      if (rpcErr.message?.includes('RATE_LIMIT_EXCEEDED')) {
+        throw {
+          code: 'RATE_LIMIT_EXCEEDED',
+          message: 'Too many OTP requests. Please try again later.',
+        };
+      }
+      throw new Error(`Failed to persist OTP challenge: ${rpcErr.message}`);
+    }
+    if (rpcData && (rpcData as any).success === false) {
+      throw {
+        code: (rpcData as any).code || 'OTP_ERROR',
+        message: (rpcData as any).message || 'Failed to create OTP challenge.',
+      };
+    }
+  }
+
   const record: OtpRecord = {
     id,
     mobile,
@@ -87,23 +167,6 @@ export async function sendOtp(
   };
 
   memoryOtpStore.set(id, record);
-
-  // If Supabase is connected, persist to otp_requests table
-  if (isSupabaseConfigured) {
-    try {
-      await supabase.from('otp_requests').insert({
-        id,
-        mobile,
-        purpose,
-        code_hash: codeHash,
-        attempts: 0,
-        expires_at: expiresAt,
-        ip,
-      });
-    } catch (e) {
-      // Fallback already in memory
-    }
-  }
 
   // 3. Dispatch via SMS Adapter
   const adapter = getSmsAdapter();
@@ -127,8 +190,38 @@ export async function verifyOtp(
   code: string
 ): Promise<{ success: boolean; message: string; attemptsRemaining?: number }> {
   const now = Date.now();
+  const expectedHash = hashOtpCode(mobile, purpose, code);
 
-  // Find most recent unverified request
+  if (isSupabaseConfigured) {
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('verify_otp_request', {
+      p_mobile: mobile,
+      p_purpose: purpose,
+      p_code_hash: expectedHash,
+    });
+
+    if (rpcErr) {
+      throw {
+        code: 'OTP_VERIFICATION_ERROR',
+        message: 'Failed to verify OTP challenge.',
+      };
+    }
+
+    const result = rpcData as { success?: boolean; code?: string; message?: string; attempts_remaining?: number } | null;
+    if (!result?.success) {
+      throw {
+        code: result?.code || 'INVALID_OTP',
+        message: result?.message || 'OTP verification failed.',
+        attemptsRemaining: result?.attempts_remaining,
+      };
+    }
+
+    return {
+      success: true,
+      message: result.message || 'OTP verified successfully',
+    };
+  }
+
+  // Find most recent unverified request (offline/test mode)
   const record = Array.from(memoryOtpStore.values())
     .filter((r) => r.mobile === mobile && r.purpose === purpose && !r.verified_at)
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
@@ -159,9 +252,8 @@ export async function verifyOtp(
   // Increment attempts
   record.attempts += 1;
 
-  // Check code hash
-  const expectedHash = hashOtpCode(mobile, purpose, code);
-  if (record.code_hash !== expectedHash) {
+  // Constant-time hash comparison
+  if (!timingSafeHexEqual(record.code_hash, expectedHash)) {
     const remaining = Math.max(0, AUTH_LIMITS.OTP_MAX_ATTEMPTS - record.attempts);
     if (remaining === 0) {
       throw {
@@ -176,17 +268,8 @@ export async function verifyOtp(
     };
   }
 
-  // Mark verified
+  // Mark verified (single-use replay protection)
   record.verified_at = new Date(now).toISOString();
-
-  if (isSupabaseConfigured) {
-    try {
-      await supabase
-        .from('otp_requests')
-        .update({ verified_at: record.verified_at, attempts: record.attempts })
-        .eq('id', record.id);
-    } catch {}
-  }
 
   return {
     success: true,

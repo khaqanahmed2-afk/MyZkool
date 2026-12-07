@@ -17,6 +17,7 @@ import {
   resolveRequestedSchoolAccess,
   resolveVerifiedAuthorizedSchools,
 } from "../lib/schoolAuthorization";
+import { resolveEffectivePermissions } from "../../packages/shared/src/permissions";
 
 export interface AuthenticatedUser {
   id: string;
@@ -94,19 +95,26 @@ export async function requireSchoolContext(req: Request, res: Response, next: Ne
       const testSchoolId = (req as any).schoolId || (req as any).testSchoolId;
       if (testSchoolId) {
         req.schoolId = testSchoolId;
+        const testRole = (req as any).testUserRole || "school_admin";
         req.user = {
           id: (req as any).testUserId || "test-user-id",
-          role: (req as any).testUserRole || "school_admin",
+          role: testRole,
           school_id: testSchoolId,
         };
         req.userRole = req.user.role;
+        req.userPermissions = resolveEffectivePermissions(testRole);
         return next();
       }
 
       // If test explicitly provides mock user in req
       if ((req as any).user?.school_id) {
+        const mockRole = (req as any).user.role || "school_admin";
+        const mockExtra = Array.isArray((req as any).user.extra_permissions)
+          ? (req as any).user.extra_permissions
+          : [];
         req.schoolId = (req as any).user.school_id;
-        req.userRole = (req as any).user.role || "school_admin";
+        req.userRole = mockRole;
+        req.userPermissions = resolveEffectivePermissions(mockRole, mockExtra);
         return next();
       }
 
@@ -168,7 +176,7 @@ export async function requireSchoolContext(req: Request, res: Response, next: Ne
     };
     req.schoolId = access.schoolId;
     req.userRole = access.role;
-    req.userPermissions = access.extraPermissions;
+    req.userPermissions = resolveEffectivePermissions(access.role, access.extraPermissions);
 
     next();
   } catch (error: any) {

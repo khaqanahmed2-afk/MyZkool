@@ -407,10 +407,9 @@ export async function saveAcademicSetup({
       }
 
       if (!preserveAdminSession) {
-        // Update profiles: ensure school_id is bound and advance step
+        // Update profiles: advance onboarding step (school_id is bound via set_active_school RPC)
         try {
           const profileUpdate = {
-            school_id: schoolId,
             current_onboarding_step: "/onboarding/classes",
             updated_at: timestamp,
           };

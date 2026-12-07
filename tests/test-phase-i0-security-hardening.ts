@@ -1,0 +1,988 @@
+/**
+ * Phase I-0 Comprehensive Security & Deployment Hardening Regression Suite
+ * Covers Stage D (D1–D7) for ISS-001 through ISS-008 without touching production DB or real Razorpay.
+ */
+
+process.env.NODE_ENV = "test";
+process.env.MYZKOOL_ENABLE_TEST_TOKENS = "true";
+
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import type { Request, Response } from "express";
+
+import {
+  verifyMasterAdminToken,
+  resolvePlatformAdminByAuthId,
+  registerMockPlatformAdmin,
+  clearMockPlatformAdmins,
+} from "../src/middleware/masterAdminAuth";
+import { resolveVerifiedAuthorizedSchools } from "../src/lib/schoolAuthorization";
+import { requireSchoolContext } from "../src/middleware/auth";
+import {
+  getRequestPermissions,
+  requirePermission,
+  requireAnyPermission,
+} from "../src/middleware/permissions";
+import {
+  ROLE_DEFAULT_PERMISSIONS,
+  resolveEffectivePermissions,
+} from "../packages/shared/src/permissions";
+import {
+  encrypt,
+  decrypt,
+  getMasterKey,
+  rotateCiphertext,
+} from "../src/utils/encryption";
+import { hashVisitorIdentity } from "../src/services/websiteBackendService";
+import { sendOtp, verifyOtp, hashOtpCode } from "../src/services/auth/otpService";
+import {
+  applyLeaveRequest,
+  cancelLeaveRequest,
+  reviewLeaveRequest,
+} from "../src/services/hr/hrAttendanceLeaveService";
+import {
+  calculateServerSubscriptionPricing,
+  setRazorpayTestHooks,
+  type BillingStoreRecord,
+} from "../src/routes/razorpayRoutes";
+import { createApiApp } from "../src/apiApp";
+import { getServerlessApp } from "../api/index";
+
+let passed = 0;
+let failed = 0;
+
+function check(condition: boolean, name: string, detail?: string) {
+  if (condition) {
+    console.log(`  ✓ PASS: ${name}`);
+    passed++;
+  } else {
+    console.error(`  ✗ FAIL: ${name}${detail ? ` (${detail})` : ""}`);
+    failed++;
+  }
+}
+
+async function withHttpServer<T>(
+  app: any,
+  fn: (baseUrl: string) => Promise<T>
+): Promise<T> {
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address() as any;
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  try {
+    return await fn(baseUrl);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+function createMockRes() {
+  const res: any = {
+    statusCode: 200,
+    body: null as any,
+    status(c: number) {
+      this.statusCode = c;
+      return this;
+    },
+    json(p: any) {
+      this.body = p;
+      return this;
+    },
+  };
+  return res;
+}
+
+async function runSuite() {
+  console.log("\n=================================================================");
+  console.log("PHASE I-0 SECURITY & DEPLOYMENT HARDENING REGRESSION SUITE");
+  console.log("=================================================================\n");
+
+  const app = createApiApp();
+
+  // ─── D1. Authentication Tests (ISS-001) ──────────────────────────────────
+  console.log("D1. Master Admin Authentication Hardening (ISS-001):");
+  {
+    clearMockPlatformAdmins();
+    registerMockPlatformAdmin({
+      id: "pa-1",
+      auth_id: "uid-super",
+      email: "super@myzkool.in",
+      full_name: "Platform Super",
+      role_id: "role-super",
+      role: {
+        id: "role-super",
+        slug: "super_admin",
+        name: "Super Admin",
+        description: "Super",
+        is_system: true,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      permissions: ["*"],
+      is_active: true,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    registerMockPlatformAdmin({
+      id: "pa-2",
+      auth_id: "uid-inactive",
+      email: "inactive@myzkool.in",
+      full_name: "Inactive Admin",
+      role_id: "role-support",
+      role: {
+        id: "role-support",
+        slug: "support_agent",
+        name: "Support Agent",
+        description: "Support",
+        is_system: true,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      permissions: ["dashboard.view"],
+      is_active: false,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    // Missing token
+    const r1 = createMockRes();
+    await verifyMasterAdminToken({ headers: {} } as any, r1, () => {});
+    check(r1.statusCode === 401, "Missing Bearer header rejected with 401");
+
+    // School admin without platform_admins row
+    const r2 = createMockRes();
+    await verifyMasterAdminToken(
+      { headers: { authorization: "Bearer test-token-school-admin-uid:principal@schoola.in" } } as any,
+      r2,
+      () => {}
+    );
+    check(r2.statusCode === 403 && r2.body?.code === "NOT_PLATFORM_ADMIN", "School admin cannot access Master Admin APIs (403)");
+
+    // Email prefix auto-provisioning removed
+    const emailBypass = await resolvePlatformAdminByAuthId("random-id", "tok", "admin@myzkool.in");
+    check(emailBypass === null, "admin@myzkool.in email prefix no longer auto-provisions super_admin");
+
+    // Inactive admin blocked
+    const r3 = createMockRes();
+    await verifyMasterAdminToken(
+      { headers: { authorization: "Bearer test-token-uid-inactive:inactive@myzkool.in" } } as any,
+      r3,
+      () => {}
+    );
+    check(r3.statusCode === 403 && r3.body?.code === "ACCOUNT_DEACTIVATED", "Inactive platform admin rejected (403)");
+
+    // Non-test mode rejects test-token- across both /me and /session
+    const prevEnv = process.env.NODE_ENV;
+    const prevTestTokens = process.env.MYZKOOL_ENABLE_TEST_TOKENS;
+    try {
+      process.env.NODE_ENV = "production";
+      delete process.env.MYZKOOL_ENABLE_TEST_TOKENS;
+      await withHttpServer(app, async (baseUrl) => {
+        const meRes = await fetch(`${baseUrl}/api/master-admin/auth/me`, {
+          headers: { Authorization: "Bearer test-token-uid-super:super@myzkool.in" },
+        });
+        check(meRes.status === 401, "Production rejects test-token- on /api/master-admin/auth/me (401)");
+
+        const sessRes = await fetch(`${baseUrl}/api/master-admin/auth/session`, {
+          method: "POST",
+          headers: { Authorization: "Bearer test-token-uid-super:super@myzkool.in" },
+        });
+        check(sessRes.status === 401, "Production rejects test-token- on /api/master-admin/auth/session (401)");
+      });
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      if (prevTestTokens !== undefined) process.env.MYZKOOL_ENABLE_TEST_TOKENS = prevTestTokens;
+    }
+  }
+
+  // ─── D2. Tenant Isolation & Profiles Security (ISS-002) ──────────────────
+  console.log("\nD2. Tenant Isolation, Revocation & Profiles Hardening (ISS-002):");
+  {
+    const SCHOOL_A = "11111111-1111-4111-8111-111111111111";
+    const SCHOOL_B = "22222222-2222-4222-8222-222222222222";
+    const REVOKED_USER = "33333333-3333-4333-8333-333333333333";
+    const NO_SCHOOL_USER = "44444444-4444-4444-8444-444444444444";
+
+    const mockDb = (dataset: { schools: any[]; schoolMembers: any[]; profiles: any[] }) =>
+      ({
+        from(table: string) {
+          const filters: Array<(r: any) => boolean> = [];
+          let single = false;
+          const run = () => {
+            let rows =
+              table === "schools"
+                ? [...dataset.schools]
+                : table === "school_members"
+                ? [...dataset.schoolMembers]
+                : [...dataset.profiles];
+            for (const f of filters) rows = rows.filter(f);
+            return Promise.resolve({ data: single ? rows[0] ?? null : rows, error: null });
+          };
+          const chain: any = {
+            select: () => chain,
+            eq: (c: string, v: any) => {
+              filters.push((r) => r?.[c] === v);
+              return chain;
+            },
+            in: (c: string, vs: any[]) => {
+              const s = new Set(vs);
+              filters.push((r) => s.has(r?.[c]));
+              return chain;
+            },
+            maybeSingle: () => {
+              single = true;
+              return run();
+            },
+            then: (ok: any, err: any) => run().then(ok, err),
+          };
+          return chain;
+        },
+      } as any);
+
+    // Revoked school_members row must override stale profiles.school_id
+    const revokedRes = await resolveVerifiedAuthorizedSchools(
+      mockDb({
+        schools: [{ id: SCHOOL_A, name: "School A", created_by: "other-owner" }],
+        schoolMembers: [{ school_id: SCHOOL_A, user_id: REVOKED_USER, role: "teacher", active: false }],
+        profiles: [{ auth_id: REVOKED_USER, school_id: SCHOOL_A, role: "school_admin" }],
+      }),
+      REVOKED_USER
+    );
+    check(
+      revokedRes.authorizedSchools.length === 0 && !revokedRes.allowedSchoolIds.has(SCHOOL_A),
+      "Revoked school_members.active=false denies access even when stale profiles.school_id matches"
+    );
+
+    const noMemRes = await resolveVerifiedAuthorizedSchools(
+      mockDb({
+        schools: [{ id: SCHOOL_A, name: "School A", created_by: "other" }, { id: SCHOOL_B, name: "School B", created_by: "other2" }],
+        schoolMembers: [],
+        profiles: [{ auth_id: NO_SCHOOL_USER, school_id: null, role: "member" }],
+      }),
+      NO_SCHOOL_USER
+    );
+    check(noMemRes.authorizedSchools.length === 0, "User without school membership resolves zero authorized schools");
+
+    // Verify migration 20261207010000 contains required column revokes, trigger, set_active_school RPC, and non-recursive policies
+    const mig02 = fs.readFileSync(
+      path.join(process.cwd(), "supabase/migrations/20261207010000_phase_i0_profiles_and_tenant_authorization.sql"),
+      "utf8"
+    );
+    check(
+      mig02.includes("REVOKE INSERT, UPDATE, DELETE ON public.profiles FROM authenticated") &&
+        mig02.includes("CREATE TRIGGER trigger_protect_profile_authorization_fields") &&
+        mig02.includes("CREATE OR REPLACE FUNCTION public.set_active_school(") &&
+        mig02.includes("USING ERRCODE = '42501'"),
+      "Migration 20261207010000 enforces column-level REVOKE, immutability trigger, and verified set_active_school RPC"
+    );
+    check(
+      !mig02.includes("NEW.raw_user_meta_data->>'school_id'") &&
+        !mig02.includes("NEW.raw_user_meta_data->>'role'"),
+      "handle_new_user_profile() ignores client raw_user_meta_data for school_id and role"
+    );
+  }
+
+  // ─── D3. Payment & Webhook Security Tests (ISS-003) ──────────────────────
+  console.log("\nD3. Razorpay Billing, Verification & Webhook Security (ISS-003):");
+  {
+    const SCHOOL_A = "11111111-1111-4111-8111-111111111111";
+    const SCHOOL_B = "22222222-2222-4222-8222-222222222222";
+    const ordersStore = new Map<string, BillingStoreRecord>();
+    const subscriptionsStore = new Map<string, any>();
+    const webhookEventsStore = new Set<string>();
+    const prevKeySecret = process.env.RAZORPAY_KEY_SECRET;
+    const prevWebhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+
+    process.env.RAZORPAY_KEY_SECRET = "test_razorpay_key_secret_123";
+    process.env.RAZORPAY_WEBHOOK_SECRET = "test_razorpay_webhook_secret_456";
+
+    let fetchBehavior: "captured" | "fail_network" | "wrong_amount" | "wrong_order" = "captured";
+
+    setRazorpayTestHooks({
+      ordersStore,
+      subscriptionsStore,
+      webhookEventsStore,
+      createOrder: async (opts) => ({
+        id: `order_test_${ordersStore.size + 1}`,
+        amount: opts.amount,
+        currency: opts.currency,
+        receipt: opts.receipt,
+        status: "created",
+      }),
+      fetchPayment: async (paymentId) => {
+        if (fetchBehavior === "fail_network") {
+          throw new Error("Gateway timeout");
+        }
+        const proPricing = calculateServerSubscriptionPricing("pro", "monthly");
+        return {
+          id: paymentId,
+          order_id: fetchBehavior === "wrong_order" ? "order_other_999" : "order_test_1",
+          amount: fetchBehavior === "wrong_amount" ? 100 : proPricing.totalPaise,
+          currency: "INR",
+          status: "captured",
+          method: "upi",
+        };
+      },
+    });
+
+    try {
+      await withHttpServer(app, async (baseUrl) => {
+        // 1. Unauthenticated /create-order and /verify-payment rejected 401
+        const unauthOrder = await fetch(`${baseUrl}/api/create-order`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ school_id: SCHOOL_A, plan_slug: "pro", amount: 100 }),
+        });
+        check(unauthOrder.status === 401, "Unauthenticated /api/create-order rejected with 401");
+
+        const unauthVerify = await fetch(`${baseUrl}/api/verify-payment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            razorpay_order_id: "order_test_1",
+            razorpay_payment_id: "pay_1",
+            razorpay_signature: "bad",
+          }),
+        });
+        check(unauthVerify.status === 401, "Unauthenticated /api/verify-payment rejected with 401");
+      });
+
+      // Use a test harness app where requireSchoolContext injects verified School A owner
+      const expressMod = await import("express");
+      const testAppA = expressMod.default();
+      testAppA.use((req: any, _res, next) => {
+        req.schoolId = SCHOOL_A;
+        req.user = { id: "owner-a", role: "owner", school_id: SCHOOL_A };
+        req.userRole = "owner";
+        next();
+      });
+      testAppA.use(createApiApp());
+
+      await withHttpServer(testAppA, async (baseUrl) => {
+        // 2. Tampered amount rejected 400
+        const tamperedRes = await fetch(`${baseUrl}/api/create-order`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plan_slug: "pro", billing_cycle: "monthly", amount: 100 }),
+        });
+        check(tamperedRes.status === 400, "Tampered ₹1 subscription order rejected with 400");
+
+        // 3. Valid Pro Monthly order created with server-controlled pricing
+        const okOrderRes = await fetch(`${baseUrl}/api/create-order`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plan_slug: "pro", billing_cycle: "monthly" }),
+        });
+        const okOrder = await okOrderRes.json();
+        const expectedPro = calculateServerSubscriptionPricing("pro", "monthly");
+        check(
+          okOrderRes.status === 200 && okOrder.amount === expectedPro.totalPaise && okOrder.order_id === "order_test_1",
+          "Authorized Pro order persists server-computed amount (₹1799 + 18% GST)"
+        );
+
+        // 4. Invalid signature rejected and does not activate subscription
+        const badSigRes = await fetch(`${baseUrl}/api/verify-payment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            razorpay_order_id: "order_test_1",
+            razorpay_payment_id: "pay_test_1",
+            razorpay_signature: "0".repeat(64),
+          }),
+        });
+        check(badSigRes.status === 400 && !subscriptionsStore.has(SCHOOL_A), "Invalid signature rejected (400) and subscription NOT activated");
+
+        // 5. Valid signature but Razorpay API fetch failure -> fails closed (502), not activated
+        const validSig = crypto
+          .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
+          .update("order_test_1|pay_test_1")
+          .digest("hex");
+
+        fetchBehavior = "fail_network";
+        const netFailRes = await fetch(`${baseUrl}/api/verify-payment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            razorpay_order_id: "order_test_1",
+            razorpay_payment_id: "pay_test_1",
+            razorpay_signature: validSig,
+          }),
+        });
+        check(netFailRes.status === 502 && !subscriptionsStore.has(SCHOOL_A), "Provider verification failure fails closed (502) without activation");
+
+        // 6. Provider amount mismatch rejected
+        fetchBehavior = "wrong_amount";
+        const amtFailRes = await fetch(`${baseUrl}/api/verify-payment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            razorpay_order_id: "order_test_1",
+            razorpay_payment_id: "pay_test_1",
+            razorpay_signature: validSig,
+          }),
+        });
+        check(amtFailRes.status === 400 && !subscriptionsStore.has(SCHOOL_A), "Provider amount mismatch rejected without activation");
+
+        // 7. Concurrent duplicate verify-payment requests -> exactly 1 activation
+        fetchBehavior = "captured";
+        const [v1, v2] = await Promise.all([
+          fetch(`${baseUrl}/api/verify-payment`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              razorpay_order_id: "order_test_1",
+              razorpay_payment_id: "pay_test_1",
+              razorpay_signature: validSig,
+            }),
+          }),
+          fetch(`${baseUrl}/api/verify-payment`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              razorpay_order_id: "order_test_1",
+              razorpay_payment_id: "pay_test_1",
+              razorpay_signature: validSig,
+            }),
+          }),
+        ]);
+        const j1 = await v1.json();
+        const j2 = await v2.json();
+        check(
+          v1.status === 200 &&
+            v2.status === 200 &&
+            subscriptionsStore.get(SCHOOL_A)?.activation_count === 1 &&
+            (j1.already_processed || j2.already_processed),
+          "Concurrent verify-payment requests activate subscription exactly once"
+        );
+      });
+
+      // 8. Cross-tenant verification blocked (School B cannot verify School A's order)
+      const testAppB = expressMod.default();
+      testAppB.use((req: any, _res, next) => {
+        req.schoolId = SCHOOL_B;
+        req.user = { id: "owner-b", role: "owner", school_id: SCHOOL_B };
+        req.userRole = "owner";
+        next();
+      });
+      testAppB.use(createApiApp());
+
+      await withHttpServer(testAppB, async (baseUrl) => {
+        const validSig = crypto
+          .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
+          .update("order_test_1|pay_test_1")
+          .digest("hex");
+        const crossRes = await fetch(`${baseUrl}/api/verify-payment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            razorpay_order_id: "order_test_1",
+            razorpay_payment_id: "pay_test_1",
+            razorpay_signature: validSig,
+          }),
+        });
+        check(crossRes.status === 403, "Cross-tenant verification of School A order by School B rejected (403)");
+      });
+
+      // 9. Raw-body Webhook HMAC & Idempotency
+      await withHttpServer(app, async (baseUrl) => {
+        // Create second order for webhook test
+        const basicPricing = calculateServerSubscriptionPricing("basic", "yearly");
+        ordersStore.set("order_wh_1", {
+          order_id: "order_wh_1",
+          kind: "school_subscription",
+          school_id: SCHOOL_B,
+          plan_slug: "basic",
+          billing_cycle: "yearly",
+          amount_paise: basicPricing.totalPaise,
+          gst_paise: basicPricing.gstPaise,
+          currency: "INR",
+          receipt: "sub_wh_1",
+          status: "created",
+          created_at: new Date().toISOString(),
+        });
+
+        // Non-canonical whitespace raw JSON body (would break JSON.stringify HMAC!)
+        const rawPayload = `{\n  "event" : "payment.captured",\n  "payload" : {\n    "payment" : {\n      "entity" : {\n        "id" : "pay_wh_1",\n        "order_id" : "order_wh_1",\n        "amount" : ${basicPricing.totalPaise},\n        "currency" : "INR"\n      }\n    }\n  }\n}`;
+        const whSig = crypto
+          .createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET!)
+          .update(Buffer.from(rawPayload, "utf8"))
+          .digest("hex");
+
+        // Invalid signature rejected
+        const badWh = await fetch(`${baseUrl}/api/razorpay/webhook`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-razorpay-signature": "bad_sig",
+            "x-razorpay-event-id": "evt_1",
+          },
+          body: rawPayload,
+        });
+        check(badWh.status === 400 && !subscriptionsStore.has(SCHOOL_B), "Invalid webhook signature rejected (400)");
+
+        // Valid raw webhook activates subscription once
+        const okWh1 = await fetch(`${baseUrl}/api/razorpay/webhook`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-razorpay-signature": whSig,
+            "x-razorpay-event-id": "evt_1",
+          },
+          body: rawPayload,
+        });
+        const whJson1 = await okWh1.json();
+        check(
+          okWh1.status === 200 &&
+            whJson1.duplicate === false &&
+            subscriptionsStore.get(SCHOOL_B)?.status === "active" &&
+            subscriptionsStore.get(SCHOOL_B)?.activation_count === 1,
+          "Raw-body webhook HMAC verified with non-canonical JSON whitespace and activated subscription"
+        );
+
+        // Duplicate webhook event idempotent
+        const okWh2 = await fetch(`${baseUrl}/api/razorpay/webhook`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-razorpay-signature": whSig,
+            "x-razorpay-event-id": "evt_1",
+          },
+          body: rawPayload,
+        });
+        const whJson2 = await okWh2.json();
+        check(
+          okWh2.status === 200 &&
+            whJson2.duplicate === true &&
+            subscriptionsStore.get(SCHOOL_B)?.activation_count === 1,
+          "Duplicate webhook event is idempotent (zero duplicate activations)"
+        );
+
+        // Out-of-order late payment.failed does not downgrade captured order
+        const failedPayload = JSON.stringify({
+          event: "payment.failed",
+          payload: { payment: { entity: { id: "pay_wh_1", order_id: "order_wh_1" } } },
+        });
+        const failSig = crypto
+          .createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET!)
+          .update(Buffer.from(failedPayload, "utf8"))
+          .digest("hex");
+        await fetch(`${baseUrl}/api/razorpay/webhook`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-razorpay-signature": failSig,
+            "x-razorpay-event-id": "evt_2",
+          },
+          body: failedPayload,
+        });
+        check(
+          ordersStore.get("order_wh_1")?.status === "captured",
+          "Out-of-order payment.failed webhook does not downgrade captured order"
+        );
+      });
+    } finally {
+      setRazorpayTestHooks(null);
+      if (prevKeySecret !== undefined) process.env.RAZORPAY_KEY_SECRET = prevKeySecret;
+      else delete process.env.RAZORPAY_KEY_SECRET;
+      if (prevWebhookSecret !== undefined) process.env.RAZORPAY_WEBHOOK_SECRET = prevWebhookSecret;
+      else delete process.env.RAZORPAY_WEBHOOK_SECRET;
+    }
+  }
+
+  // ─── D4. Encryption & Secret Management Tests (ISS-005) ──────────────────
+  console.log("\nD4. Encryption & Secret Management (ISS-005):");
+  {
+    const encSource = fs.readFileSync(path.join(process.cwd(), "src/utils/encryption.ts"), "utf8");
+    check(
+      !encSource.includes("myzkool-32-byte-master-key-2026!"),
+      "Zero hardcoded fallback master key literals remain in src/utils/encryption.ts"
+    );
+
+    const prevEnv = process.env.NODE_ENV;
+    const prevKey = process.env.APP_MASTER_KEY;
+    const prevAnalytics = process.env.ANALYTICS_HASH_SECRET;
+    try {
+      process.env.NODE_ENV = "production";
+      delete process.env.APP_MASTER_KEY;
+      delete process.env.ANALYTICS_HASH_SECRET;
+
+      let keyThrew = false;
+      try {
+        getMasterKey();
+      } catch {
+        keyThrew = true;
+      }
+      check(keyThrew, "Production throws fatal error when APP_MASTER_KEY is missing");
+
+      let analyticsThrew = false;
+      try {
+        hashVisitorIdentity("1.2.3.4", "Mozilla/5.0", "school-1");
+      } catch {
+        analyticsThrew = true;
+      }
+      check(analyticsThrew, "Production throws fatal error when analytics secret & APP_MASTER_KEY are missing");
+
+      process.env.APP_MASTER_KEY = crypto.randomBytes(32).toString("base64");
+      const ct = encrypt("sensitive-pii-payload");
+      check(decrypt(ct.packed) === "sensitive-pii-payload", "Valid v2 AES-256-GCM encryption/decryption succeeds");
+
+      const rotated = rotateCiphertext(ct.packed);
+      check(decrypt(rotated.packed) === "sensitive-pii-payload", "Key rotation helper produces valid v2 ciphertext");
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      if (prevKey !== undefined) process.env.APP_MASTER_KEY = prevKey;
+      else delete process.env.APP_MASTER_KEY;
+      if (prevAnalytics !== undefined) process.env.ANALYTICS_HASH_SECRET = prevAnalytics;
+      else delete process.env.ANALYTICS_HASH_SECRET;
+    }
+  }
+
+  // ─── D5. OTP Privacy & Deletion Authorization Tests (ISS-006) ─────────────
+  console.log("\nD5. OTP Privacy & Data Deletion Security (ISS-006):");
+  {
+    const otpRes = await sendOtp("9988776655", "login", "10.0.0.1");
+    check(otpRes.success && typeof otpRes.codeForTest === "string", "OTP creation works in isolated test mode");
+
+    const ver1 = await verifyOtp("9988776655", "login", otpRes.codeForTest!);
+    check(ver1.success === true, "Valid OTP verifies once");
+
+    let replayBlocked = false;
+    try {
+      await verifyOtp("9988776655", "login", otpRes.codeForTest!);
+    } catch (e: any) {
+      if (e?.code === "OTP_NOT_FOUND") replayBlocked = true;
+    }
+    check(replayBlocked, "Verified OTP cannot be replayed a second time");
+
+    const prevEnv = process.env.NODE_ENV;
+    const prevSalt = process.env.OTP_SALT;
+    const prevKey = process.env.APP_MASTER_KEY;
+    try {
+      process.env.NODE_ENV = "production";
+      delete process.env.OTP_SALT;
+      delete process.env.APP_MASTER_KEY;
+      let saltThrew = false;
+      try {
+        hashOtpCode("9988776655", "login", "123456");
+      } catch {
+        saltThrew = true;
+      }
+      check(saltThrew, "Production OTP hashing fails closed when OTP_SALT and APP_MASTER_KEY are missing");
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      if (prevSalt !== undefined) process.env.OTP_SALT = prevSalt;
+      if (prevKey !== undefined) process.env.APP_MASTER_KEY = prevKey;
+    }
+
+    await withHttpServer(app, async (baseUrl) => {
+      const delAcc = await fetch(`${baseUrl}/api/deletion/account/preflight`);
+      check(delAcc.status === 401, "Unauthenticated /api/deletion/account/preflight rejected (401)");
+
+      const delSch = await fetch(`${baseUrl}/api/deletion/school/11111111-1111-4111-8111-111111111111/preflight`);
+      check(delSch.status === 401, "Unauthenticated /api/deletion/school/:id/preflight rejected (401)");
+    });
+
+    const delSrc = fs.readFileSync(path.join(process.cwd(), "src/services/deletionService.ts"), "utf8");
+    check(
+      !delSrc.includes("supabase.auth.signInWithPassword("),
+      "deletionService never calls signInWithPassword on shared supabase singleton"
+    );
+
+    const mig06 = fs.readFileSync(
+      path.join(process.cwd(), "supabase/migrations/20261207020000_phase_i0_otp_and_deletion_audit_hardening.sql"),
+      "utf8"
+    );
+    check(
+      mig06.includes("REVOKE ALL ON public.otp_requests FROM PUBLIC, anon, authenticated") &&
+        mig06.includes("REVOKE INSERT, UPDATE, DELETE ON public.deletion_audit_logs FROM PUBLIC, anon, authenticated"),
+      "Migration 20261207020000 locks down otp_requests and makes deletion_audit_logs append-only + tenant-scoped"
+    );
+  }
+
+  // ─── D6. Canonical Permissions & HR Leave AuthZ Tests (ISS-007 & ISS-008) ─
+  console.log("\nD6. Canonical Permissions (ISS-007) & HR Leave AuthZ (ISS-008):");
+  {
+    // ISS-007: Teacher with 1 extra permission must retain ALL teacher defaults
+    const reqWithExtra = {
+      userRole: "teacher",
+      user: {
+        id: "t-1",
+        role: "teacher",
+        school_id: "s-1",
+        extra_permissions: ["students.reveal_sensitive"],
+      },
+      userPermissions: ["students.reveal_sensitive"], // simulates stale/legacy partial array
+    } as unknown as Request;
+
+    const perms = getRequestPermissions(reqWithExtra);
+    check(
+      perms.includes("students.reveal_sensitive") &&
+        ROLE_DEFAULT_PERMISSIONS.teacher.every((p) => perms.includes(p)),
+      "Teacher with 1 extra permission retains all ROLE_DEFAULT_PERMISSIONS.teacher"
+    );
+
+    // Explicit restriction & unknown permission filtering
+    const restricted = resolveEffectivePermissions("teacher", [
+      "students.reveal_sensitive",
+      "-academics.homework.manage",
+      "unknown.fake.perm",
+      "*",
+      "schools.suspend",
+    ]);
+    check(
+      restricted.includes("students.reveal_sensitive") &&
+        !restricted.includes("academics.homework.manage") &&
+        !restricted.includes("unknown.fake.perm") &&
+        !restricted.includes("*") &&
+        !restricted.includes("schools.suspend"),
+      "Canonical resolver applies explicit restrictions and rejects unknown/platform permissions"
+    );
+
+    check(
+      resolveEffectivePermissions("nonexistent_role", ["students.write"]).length === 0,
+      "Unknown role fails closed with empty permissions"
+    );
+
+    // ISS-008: HR Leave self-approval block + single balance transition
+    const leaveRows = new Map<string, any>();
+    const balanceRows = new Map<string, any>();
+    const staffRows = new Map<string, any>([
+      ["staff-teacher", { id: "staff-teacher", school_id: "s-1", user_id: "uid-teacher" }],
+      ["staff-other", { id: "staff-other", school_id: "s-1", user_id: "uid-other" }],
+    ]);
+    balanceRows.set("bal-1", {
+      id: "bal-1",
+      school_id: "s-1",
+      staff_id: "staff-teacher",
+      leave_type_id: "lt-cl",
+      leave_year: "2026",
+      allocated: 12,
+      carried_forward: 0,
+      adjusted: 0,
+      used: 0,
+      pending: 0,
+    });
+
+    const mockHrClient = {
+      from(table: string) {
+        const filters: Array<(r: any) => boolean> = [];
+        let op: "select" | "insert" | "update" | "upsert" = "select";
+        let payload: any = null;
+        let singleMode = false;
+
+        const getMap = () => {
+          if (table === "staff") return staffRows;
+          if (table === "hr_leave_requests") return leaveRows;
+          if (table === "hr_leave_balances") return balanceRows;
+          if (table === "hr_leave_types") {
+            return new Map([["lt-cl", { id: "lt-cl", school_id: "s-1", name: "Casual Leave", annual_quota: 12, is_paid: true }]]);
+          }
+          return new Map();
+        };
+
+        const exec = () => {
+          const map = getMap();
+          if (op === "insert") {
+            const id = payload.id || `req-${map.size + 1}`;
+            const row = { ...payload, id };
+            map.set(id, row);
+            return Promise.resolve({ data: singleMode ? row : [row], error: null });
+          }
+          if (op === "upsert") {
+            return Promise.resolve({ data: payload, error: null });
+          }
+          let rows = Array.from(map.values()).filter((r) => filters.every((f) => f(r)));
+          if (op === "update") {
+            rows = rows.map((r) => {
+              const updated = { ...r, ...payload };
+              map.set(r.id, updated);
+              return updated;
+            });
+          }
+          if (table === "hr_leave_requests") {
+            rows = rows.map((r) => ({ ...r, staff: staffRows.get(r.staff_id) || null }));
+          }
+          return Promise.resolve({ data: singleMode ? rows[0] ?? null : rows, error: null });
+        };
+
+        const chain: any = {
+          select: () => chain,
+          insert: (p: any) => { op = "insert"; payload = p; return chain; },
+          update: (p: any) => { op = "update"; payload = p; return chain; },
+          upsert: (p: any) => { op = "upsert"; payload = p; return chain; },
+          eq: (c: string, v: any) => { filters.push((r) => r?.[c] === v); return chain; },
+          in: (c: string, vs: any[]) => { const s = new Set(vs); filters.push((r) => s.has(r?.[c])); return chain; },
+          lte: (c: string, v: any) => { filters.push((r) => r?.[c] <= v); return chain; },
+          gte: (c: string, v: any) => { filters.push((r) => r?.[c] >= v); return chain; },
+          limit: () => chain,
+          single: () => { singleMode = true; return exec(); },
+          maybeSingle: () => { singleMode = true; return exec(); },
+          then: (ok: any, err: any) => exec().then(ok, err),
+        };
+        return chain;
+      },
+    } as any;
+
+    // Staff cannot apply for another staff member
+    const otherApply = await applyLeaveRequest(
+      "s-1",
+      "uid-teacher",
+      {
+        staff_id: "staff-other",
+        leave_type_id: "lt-cl",
+        start_date: "2026-12-10",
+        end_date: "2026-12-11",
+        is_half_day: false,
+        reason: "Personal leave",
+      },
+      mockHrClient,
+      { canApplyForOthers: false }
+    );
+    check(otherApply.statusCode === 403, "Staff cannot submit leave request for another staff member (403)");
+
+    // Staff submits own leave request -> pending=2
+    const ownApply = await applyLeaveRequest(
+      "s-1",
+      "uid-teacher",
+      {
+        staff_id: "staff-teacher",
+        leave_type_id: "lt-cl",
+        start_date: "2026-12-10",
+        end_date: "2026-12-11",
+        is_half_day: false,
+        reason: "Family event",
+      },
+      mockHrClient,
+      { canApplyForOthers: false }
+    );
+    check(Boolean(ownApply.data?.id) && balanceRows.get("bal-1").pending === 2, "Staff submits own leave request and reserves pending balance");
+
+    // Staff cannot self-approve even if caller tries reviewLeaveRequest directly
+    const selfApprove = await reviewLeaveRequest(
+      "s-1",
+      ownApply.data!.id,
+      "approved",
+      "uid-teacher",
+      "Self-approved",
+      mockHrClient,
+      { callerRole: "admin" }
+    );
+    check(selfApprove.statusCode === 403 && selfApprove.code === "SELF_APPROVAL_FORBIDDEN", "Staff self-approval blocked (403 SELF_APPROVAL_FORBIDDEN)");
+
+    // Authorized HR admin approves -> pending=0, used=2
+    const adminApprove = await reviewLeaveRequest(
+      "s-1",
+      ownApply.data!.id,
+      "approved",
+      "uid-hr-admin",
+      "Approved",
+      mockHrClient,
+      { callerRole: "admin" }
+    );
+    check(
+      adminApprove.data?.status === "approved" &&
+        balanceRows.get("bal-1").pending === 0 &&
+        balanceRows.get("bal-1").used === 2,
+      "Authorized HR admin approves leave request and updates balance accurately"
+    );
+
+    // Repeated approval rejected without double-counting balance
+    const repeatApprove = await reviewLeaveRequest(
+      "s-1",
+      ownApply.data!.id,
+      "approved",
+      "uid-hr-admin",
+      "Approved again",
+      mockHrClient,
+      { callerRole: "admin" }
+    );
+    check(
+      repeatApprove.statusCode === 400 && balanceRows.get("bal-1").used === 2,
+      "Repeated leave approval rejected without double-modifying balance"
+    );
+
+    // Staff cancellation works on pending request
+    const ownApply2 = await applyLeaveRequest(
+      "s-1",
+      "uid-teacher",
+      {
+        staff_id: "staff-teacher",
+        leave_type_id: "lt-cl",
+        start_date: "2026-12-15",
+        end_date: "2026-12-15",
+        is_half_day: false,
+        reason: "Doctor visit",
+      },
+      mockHrClient,
+      { canApplyForOthers: false }
+    );
+    const selfCancel = await cancelLeaveRequest("s-1", ownApply2.data!.id, "uid-teacher", "Plans changed", mockHrClient, {
+      canCancelOthers: false,
+    });
+    check(
+      selfCancel.data?.status === "cancelled" && balanceRows.get("bal-1").pending === 0,
+      "Staff can cancel own pending leave request and restore pending quota"
+    );
+  }
+
+  // ─── D7. Deployment Architecture Tests (ISS-004) ─────────────────────────
+  console.log("\nD7. Vercel Express API & Deployment Architecture (ISS-004):");
+  {
+    const serverlessApp = getServerlessApp();
+    check(typeof serverlessApp === "function", "api/index.ts initializes Express serverless app without opening a port");
+
+    await withHttpServer(serverlessApp, async (baseUrl) => {
+      const healthRes = await fetch(`${baseUrl}/api/health`);
+      const healthJson = await healthRes.json();
+      check(
+        healthRes.status === 200 &&
+          healthJson.status === "ok" &&
+          typeof healthJson.timestamp === "string" &&
+          Object.keys(healthJson).length === 2,
+        "/api/health returns minimal status JSON without exposing secrets"
+      );
+
+      const unknownApiRes = await fetch(`${baseUrl}/api/does-not-exist-xyz`);
+      const unknownJson = await unknownApiRes.json();
+      check(
+        unknownApiRes.status === 404 &&
+          unknownApiRes.headers.get("content-type")?.includes("application/json") &&
+          unknownJson.code === "NOT_FOUND",
+        "Unknown /api/* returns 404 JSON rather than SPA HTML"
+      );
+
+      const hrUnauthRes = await fetch(`${baseUrl}/api/hr/overview`);
+      check(hrUnauthRes.status === 401, "Protected /api/hr/overview enforces authentication (401)");
+    });
+
+    const vercelConfig = JSON.parse(fs.readFileSync(path.join(process.cwd(), "vercel.json"), "utf8"));
+    const hasApiRewrite =
+      Array.isArray(vercelConfig.rewrites) &&
+      vercelConfig.rewrites.some((r: any) => r.source === "/api/(.*)" && r.destination === "/api");
+    check(hasApiRewrite, "vercel.json routes /api/(.*) to serverless /api entrypoint");
+
+    const hasDistBuild =
+      fs.existsSync(path.join(process.cwd(), "dist/index.html")) &&
+      fs.existsSync(path.join(process.cwd(), "dist/app-shell.html")) &&
+      fs.existsSync(path.join(process.cwd(), "dist/404.html")) &&
+      fs.existsSync(path.join(process.cwd(), "dist/sitemap.xml")) &&
+      fs.existsSync(path.join(process.cwd(), "dist/server.cjs"));
+    check(hasDistBuild, "Production build outputs dist/index.html, app-shell.html, 404.html, sitemap.xml, and dist/server.cjs");
+  }
+
+  console.log("\n=================================================================");
+  console.log(`PHASE I-0 REGRESSION SUMMARY: ${passed} passed, ${failed} failed.`);
+  console.log("=================================================================\n");
+
+  if (failed > 0) {
+    process.exit(1);
+  }
+}
+
+runSuite().catch((err) => {
+  console.error("Phase I-0 regression suite crashed:", err);
+  process.exit(1);
+});

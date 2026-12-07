@@ -5,34 +5,45 @@
 
 import type { Request, Response, NextFunction } from 'express';
 import {
-  ROLE_DEFAULT_PERMISSIONS,
-  hasPermission,
+  filterValidPermissions,
   normalizePermissionRole,
+  resolveEffectivePermissions,
 } from '../../packages/shared/src/permissions';
-import type { PermissionKey } from '../../packages/shared/src/types';
 
 /**
- * Resolves effective permissions for a request from role + extra permissions
+ * Resolves effective permissions for a request canonically from role + extra permissions.
+ * Merges ROLE_DEFAULT_PERMISSIONS[role] with valid extraPermissions and honors explicit restrictions.
+ * Never discards default role permissions when extraPermissions are present.
  */
 export function getRequestPermissions(req: Request): string[] {
-  if (Array.isArray((req as any).userPermissions) && (req as any).userPermissions.length > 0) {
-    return (req as any).userPermissions;
-  }
-
   const rawRole = ((req as any).userRole || (req as any).user?.role) as string | undefined;
   const role = normalizePermissionRole(rawRole);
+
+  // If no role was attached (e.g. isolated unit tests mocking req.userPermissions directly),
+  // validate explicit permissions against known tenant permission keys; otherwise fail closed.
+  if (!rawRole) {
+    if (Array.isArray((req as any).userPermissions)) {
+      return filterValidPermissions((req as any).userPermissions);
+    }
+    return [];
+  }
+
+  // Unknown/unrecognized roles must always fail closed
   if (!role) {
     return [];
   }
 
-  if (role === 'owner') {
-    return ROLE_DEFAULT_PERMISSIONS.owner;
-  }
+  const extraFromUser = Array.isArray((req as any).user?.extra_permissions)
+    ? ((req as any).user.extra_permissions as string[])
+    : [];
+  const extraFromReq = Array.isArray((req as any).userPermissions)
+    ? ((req as any).userPermissions as string[])
+    : [];
 
-  const defaultPerms = ROLE_DEFAULT_PERMISSIONS[role] || [];
-  const extraPerms = ((req as any).user?.extra_permissions as string[]) || [];
-
-  return Array.from(new Set([...defaultPerms, ...extraPerms]));
+  // Combine additions from both sources first, then apply explicit restrictions from user.extra_permissions last
+  // so that explicit restrictions always override defaults/cached req.userPermissions.
+  const combinedExtras = [...extraFromReq, ...extraFromUser];
+  return resolveEffectivePermissions(role, combinedExtras);
 }
 
 /**
@@ -44,7 +55,6 @@ export function requirePermission(permission: string) {
     try {
       const rawRole = ((req as any).userRole || (req as any).user?.role) as string | undefined;
       const role = normalizePermissionRole(rawRole);
-      const extra = ((req as any).user?.extra_permissions as string[]) || [];
 
       // Owner always has all permissions
       if (role === 'owner') {
@@ -52,9 +62,7 @@ export function requirePermission(permission: string) {
       }
 
       const permissions = getRequestPermissions(req);
-      const isGranted =
-        permissions.includes(permission) ||
-        (role ? hasPermission(role, permission as PermissionKey, extra) : false);
+      const isGranted = permissions.includes(permission);
 
       if (!isGranted) {
         return res.status(403).json({
@@ -65,11 +73,10 @@ export function requirePermission(permission: string) {
       }
 
       next();
-    } catch (error) {
+    } catch {
       return res.status(500).json({
         code: 'INTERNAL_ERROR',
         message: 'Permission check failed',
-        details: error,
       });
     }
   };
@@ -98,11 +105,10 @@ export function requireAnyPermission(permissions: string[]) {
       }
 
       next();
-    } catch (error) {
+    } catch {
       return res.status(500).json({
         code: 'INTERNAL_ERROR',
         message: 'Permission check failed',
-        details: error,
       });
     }
   };
@@ -131,11 +137,10 @@ export function requireAllPermissions(permissions: string[]) {
       }
 
       next();
-    } catch (error) {
+    } catch {
       return res.status(500).json({
         code: 'INTERNAL_ERROR',
         message: 'Permission check failed',
-        details: error,
       });
     }
   };

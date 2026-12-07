@@ -10,7 +10,8 @@
  * 6. Audit reporting and compliance tombstones
  */
 
-import { supabase, isSupabaseConfigured } from "../lib/supabase";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { supabase, isSupabaseConfigured, checkIsSupabaseConfigured } from "../lib/supabase";
 import type {
   AccountDeletionPreflight,
   SchoolDeletionPreflight,
@@ -22,13 +23,53 @@ import type {
 } from "../types/deletion";
 
 /**
+ * Verifies user credentials using an isolated ephemeral Supabase Auth client
+ * so shared browser or Node singleton auth sessions are never mutated across requests.
+ */
+async function verifyPasswordWithEphemeralClient(
+  email: string,
+  password: string
+): Promise<{ ok: boolean; error?: string }> {
+  const url = process.env.VITE_SUPABASE_URL || (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_SUPABASE_URL : undefined);
+  const key = process.env.VITE_SUPABASE_ANON_KEY || (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_SUPABASE_ANON_KEY : undefined);
+
+  if (!url || !key) {
+    if (!isSupabaseConfigured && !checkIsSupabaseConfigured()) {
+      return { ok: true };
+    }
+    return { ok: false, error: "Authentication service configuration unavailable." };
+  }
+
+  const ephemeralClient = createClient(url, key, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+
+  const { error } = await ephemeralClient.auth.signInWithPassword({
+    email,
+    password,
+  });
+
+  if (error) {
+    return { ok: false, error: "Incorrect password. Identity verification failed." };
+  }
+  return { ok: true };
+}
+
+/**
  * Fetch preflight analysis for current user's account deletion.
  * Detects if user owns any active schools or has unresolved dependencies.
  */
-export async function getAccountDeletionPreflight(): Promise<AccountDeletionPreflight> {
-  if (isSupabaseConfigured) {
+export async function getAccountDeletionPreflight(
+  client: SupabaseClient = supabase,
+  authToken?: string
+): Promise<AccountDeletionPreflight> {
+  if (isSupabaseConfigured || checkIsSupabaseConfigured()) {
     try {
-      const { data, error } = await supabase.rpc("get_account_deletion_preflight");
+      const { data, error } = await client.rpc("get_account_deletion_preflight");
       if (!error && data) {
         return data as AccountDeletionPreflight;
       }
@@ -41,20 +82,22 @@ export async function getAccountDeletionPreflight(): Promise<AccountDeletionPref
   }
 
   // Client-side fallback check
-  const { data: authData } = await supabase.auth.getUser();
+  const { data: authData } = authToken
+    ? await client.auth.getUser(authToken)
+    : await client.auth.getUser();
   const user = authData?.user;
 
   if (!user) {
     throw new Error("You must be signed in to perform account preflight.");
   }
 
-  const { data: dbProfile } = await supabase
+  const { data: dbProfile } = await client
     .from("profiles")
     .select("id, email, full_name, role, school_id")
     .eq("auth_id", user.id)
     .maybeSingle();
 
-  const { data: ownedSchools } = await supabase
+  const { data: ownedSchools } = await client
     .from("schools")
     .select("id, name, subdomain, created_at")
     .eq("created_by", user.id);
@@ -88,40 +131,42 @@ export async function getAccountDeletionPreflight(): Promise<AccountDeletionPref
  * Executes verified user account purge.
  * Requires recent password confirmation for identity proof.
  */
-export async function purgeUserAccount(password: string): Promise<AccountDeletionResult> {
+export async function purgeUserAccount(
+  password: string,
+  client: SupabaseClient = supabase,
+  authToken?: string
+): Promise<AccountDeletionResult> {
   const trimmedPassword = (password || "").trim();
   if (!trimmedPassword) {
     return { success: false, message: "Password is required to confirm account deletion." };
   }
 
-  // 1. Verify caller session
-  const { data: authData } = await supabase.auth.getUser();
+  // 1. Verify caller session using request-scoped token or browser session
+  const { data: authData } = authToken
+    ? await client.auth.getUser(authToken)
+    : await client.auth.getUser();
   const user = authData?.user;
   if (!user || !user.email) {
     return { success: false, message: "Authentication required." };
   }
 
-  // 2. Re-authenticate with password for identity proof
-  const { error: signInErr } = await supabase.auth.signInWithPassword({
-    email: user.email,
-    password: trimmedPassword,
-  });
-
-  if (signInErr) {
-    return { success: false, message: "Incorrect password. Identity verification failed." };
+  // 2. Re-authenticate with password using ephemeral isolated client (never mutating shared session)
+  const reauth = await verifyPasswordWithEphemeralClient(user.email, trimmedPassword);
+  if (!reauth.ok) {
+    return { success: false, message: reauth.error || "Incorrect password. Identity verification failed." };
   }
 
   // 3. Storage file cleanup: find & delete any files owned by this user
   let storageFilesDeleted = 0;
-  if (isSupabaseConfigured) {
+  if (isSupabaseConfigured || checkIsSupabaseConfigured()) {
     try {
-      const { data: fileList } = await supabase.storage
+      const { data: fileList } = await client.storage
         .from("school-assets")
         .list(`users/${user.id}`);
 
       if (fileList && fileList.length > 0) {
         const paths = fileList.map((f) => `users/${user.id}/${f.name}`);
-        const { error: removeErr } = await supabase.storage
+        const { error: removeErr } = await client.storage
           .from("school-assets")
           .remove(paths);
         if (!removeErr) {
@@ -134,9 +179,8 @@ export async function purgeUserAccount(password: string): Promise<AccountDeletio
   }
 
   // 4. Invoke database purge RPC
-  let rpcResult: any = null;
-  if (isSupabaseConfigured) {
-    const { data: rpcData, error: rpcErr } = await supabase.rpc("delete_user_account");
+  if (isSupabaseConfigured || checkIsSupabaseConfigured()) {
+    const { error: rpcErr } = await client.rpc("delete_user_account");
     if (rpcErr) {
       return {
         success: false,
@@ -144,7 +188,6 @@ export async function purgeUserAccount(password: string): Promise<AccountDeletio
         error: rpcErr.details || rpcErr.message,
       };
     }
-    rpcResult = rpcData;
   }
 
   // 5. Clean up local browser state
@@ -162,10 +205,12 @@ export async function purgeUserAccount(password: string): Promise<AccountDeletio
     }
   } catch {}
 
-  // 6. Sign out auth session
-  try {
-    await supabase.auth.signOut();
-  } catch {}
+  // 6. Sign out browser auth session only (never mutate shared server singleton)
+  if (typeof window !== "undefined" && !authToken) {
+    try {
+      await client.auth.signOut();
+    } catch {}
+  }
 
   return {
     success: true,
@@ -181,7 +226,11 @@ export async function purgeUserAccount(password: string): Promise<AccountDeletio
 /**
  * Fetch preflight summary and itemized breakdown of records in a school tenant.
  */
-export async function getSchoolDeletionPreflight(schoolId: string): Promise<SchoolDeletionPreflight> {
+export async function getSchoolDeletionPreflight(
+  schoolId: string,
+  client: SupabaseClient = supabase,
+  authToken?: string
+): Promise<SchoolDeletionPreflight> {
   if (!schoolId) {
     return {
       can_delete: false,
@@ -205,9 +254,9 @@ export async function getSchoolDeletionPreflight(schoolId: string): Promise<Scho
     };
   }
 
-  if (isSupabaseConfigured) {
+  if (isSupabaseConfigured || checkIsSupabaseConfigured()) {
     try {
-      const { data, error } = await supabase.rpc("get_school_deletion_preflight", {
+      const { data, error } = await client.rpc("get_school_deletion_preflight", {
         p_school_id: schoolId,
       });
 
@@ -223,7 +272,7 @@ export async function getSchoolDeletionPreflight(schoolId: string): Promise<Scho
   }
 
   // Client-side fallback counts
-  const { data: school } = await supabase
+  const { data: school } = await client
     .from("schools")
     .select("id, name, subdomain, created_by, official_email, created_at")
     .eq("id", schoolId)
@@ -252,21 +301,23 @@ export async function getSchoolDeletionPreflight(schoolId: string): Promise<Scho
     };
   }
 
-  const { data: authData } = await supabase.auth.getUser();
+  const { data: authData } = authToken
+    ? await client.auth.getUser(authToken)
+    : await client.auth.getUser();
   const uid = authData?.user?.id;
   const isOwner = Boolean(uid && school.created_by === uid);
 
-  const { count: studentCount } = await supabase
+  const { count: studentCount } = await client
     .from("students")
     .select("id", { count: "exact", head: true })
     .eq("school_id", schoolId);
 
-  const { count: receiptCount } = await supabase
+  const { count: receiptCount } = await client
     .from("fee_receipts")
     .select("id", { count: "exact", head: true })
     .eq("school_id", schoolId);
 
-  const { count: duesCount } = await supabase
+  const { count: duesCount } = await client
     .from("student_dues")
     .select("id", { count: "exact", head: true })
     .eq("school_id", schoolId);
@@ -300,15 +351,16 @@ export async function getSchoolDeletionPreflight(schoolId: string): Promise<Scho
  */
 export async function transferSchoolOwnership(
   schoolId: string,
-  newOwnerEmail: string
+  newOwnerEmail: string,
+  client: SupabaseClient = supabase
 ): Promise<TransferOwnershipResult> {
   const cleanEmail = (newOwnerEmail || "").trim().toLowerCase();
   if (!cleanEmail) {
     return { success: false, message: "Target user email is required." };
   }
 
-  if (isSupabaseConfigured) {
-    const { data, error } = await supabase.rpc("transfer_school_ownership", {
+  if (isSupabaseConfigured || checkIsSupabaseConfigured()) {
+    const { data, error } = await client.rpc("transfer_school_ownership", {
       p_school_id: schoolId,
       p_new_owner_email: cleanEmail,
     });
@@ -335,31 +387,31 @@ export async function transferSchoolOwnership(
 export async function purgeSchoolData(
   schoolId: string,
   schoolNameConfirmation: string,
-  password: string
+  password: string,
+  client: SupabaseClient = supabase,
+  authToken?: string
 ): Promise<SchoolDeletionResult> {
   if (!schoolId) {
     return { success: false, message: "School ID is required." };
   }
 
   // 1. Verify caller session
-  const { data: authData } = await supabase.auth.getUser();
+  const { data: authData } = authToken
+    ? await client.auth.getUser(authToken)
+    : await client.auth.getUser();
   const user = authData?.user;
   if (!user || !user.email) {
     return { success: false, message: "Authentication required." };
   }
 
-  // 2. Re-authenticate password for identity verification
-  const { error: signInErr } = await supabase.auth.signInWithPassword({
-    email: user.email,
-    password: password.trim(),
-  });
-
-  if (signInErr) {
-    return { success: false, message: "Incorrect password. Identity verification failed." };
+  // 2. Re-authenticate password for identity verification using ephemeral client
+  const reauth = await verifyPasswordWithEphemeralClient(user.email, password.trim());
+  if (!reauth.ok) {
+    return { success: false, message: reauth.error || "Incorrect password. Identity verification failed." };
   }
 
   // 3. Verify school name confirmation string matches
-  const { data: school, error: schoolErr } = await supabase
+  const { data: school, error: schoolErr } = await client
     .from("schools")
     .select("id, name, subdomain, created_by")
     .eq("id", schoolId)
@@ -378,24 +430,24 @@ export async function purgeSchoolData(
 
   // 4. Purge Storage files in school-assets bucket
   let filesRemoved = 0;
-  if (isSupabaseConfigured) {
+  if (isSupabaseConfigured || checkIsSupabaseConfigured()) {
     try {
       const folders = ["logo", "hero", "gallery", "principal", "documents", "receipts", "vehicles", "staff"];
       for (const folder of folders) {
         const prefix = `${schoolId}/${folder}`;
-        const { data: list } = await supabase.storage.from("school-assets").list(prefix);
+        const { data: list } = await client.storage.from("school-assets").list(prefix);
         if (list && list.length > 0) {
           const filePaths = list.map((f) => `${prefix}/${f.name}`);
-          await supabase.storage.from("school-assets").remove(filePaths);
+          await client.storage.from("school-assets").remove(filePaths);
           filesRemoved += filePaths.length;
         }
       }
       // Top-level root files
-      const { data: rootList } = await supabase.storage.from("school-assets").list(schoolId);
+      const { data: rootList } = await client.storage.from("school-assets").list(schoolId);
       if (rootList && rootList.length > 0) {
         const rootPaths = rootList.filter((f) => f.id).map((f) => `${schoolId}/${f.name}`);
         if (rootPaths.length > 0) {
-          await supabase.storage.from("school-assets").remove(rootPaths);
+          await client.storage.from("school-assets").remove(rootPaths);
           filesRemoved += rootPaths.length;
         }
       }
@@ -407,8 +459,8 @@ export async function purgeSchoolData(
   // 5. Execute PostgreSQL deletion RPC
   let auditReport: DeletionAuditReport | undefined;
 
-  if (isSupabaseConfigured) {
-    const { data: purgeData, error: purgeErr } = await supabase.rpc("delete_school_data", {
+  if (isSupabaseConfigured || checkIsSupabaseConfigured()) {
+    const { data: purgeData, error: purgeErr } = await client.rpc("delete_school_data", {
       p_school_id: schoolId,
     });
 
@@ -424,7 +476,7 @@ export async function purgeSchoolData(
   }
 
   // 6. Independent verification check
-  const verification = await verifySchoolPurge(schoolId);
+  const verification = await verifySchoolPurge(schoolId, client);
 
   // If report wasn't generated by RPC, construct it
   if (!auditReport) {
@@ -483,10 +535,13 @@ export async function purgeSchoolData(
 /**
  * Runs independent post-deletion verification checks across tables.
  */
-export async function verifySchoolPurge(schoolId: string): Promise<SchoolVerificationResult> {
-  if (isSupabaseConfigured) {
+export async function verifySchoolPurge(
+  schoolId: string,
+  client: SupabaseClient = supabase
+): Promise<SchoolVerificationResult> {
+  if (isSupabaseConfigured || checkIsSupabaseConfigured()) {
     try {
-      const { data, error } = await supabase.rpc("verify_school_deletion_state", {
+      const { data, error } = await client.rpc("verify_school_deletion_state", {
         p_school_id: schoolId,
       });
       if (!error && data) {
@@ -496,10 +551,10 @@ export async function verifySchoolPurge(schoolId: string): Promise<SchoolVerific
   }
 
   // Direct fallback check
-  const { count: sCnt } = await supabase.from("schools").select("id", { count: "exact", head: true }).eq("id", schoolId);
-  const { count: stCnt } = await supabase.from("students").select("id", { count: "exact", head: true }).eq("school_id", schoolId);
-  const { count: rCnt } = await supabase.from("fee_receipts").select("id", { count: "exact", head: true }).eq("school_id", schoolId);
-  const { count: dCnt } = await supabase.from("student_dues").select("id", { count: "exact", head: true }).eq("school_id", schoolId);
+  const { count: sCnt } = await client.from("schools").select("id", { count: "exact", head: true }).eq("id", schoolId);
+  const { count: stCnt } = await client.from("students").select("id", { count: "exact", head: true }).eq("school_id", schoolId);
+  const { count: rCnt } = await client.from("fee_receipts").select("id", { count: "exact", head: true }).eq("school_id", schoolId);
+  const { count: dCnt } = await client.from("student_dues").select("id", { count: "exact", head: true }).eq("school_id", schoolId);
 
   const remaining: Record<string, number> = {
     schools: sCnt || 0,

@@ -146,8 +146,17 @@ async function runAuthTests() {
     const resetRes = await resetPinWithOtp(resetMobile, codeToVerify, '5678');
     assert(resetRes.success === true, 'PIN reset succeeds with verified OTP');
 
-    // Login with new PIN
-    const newPinLogin = await loginWithPin(resetMobile, '5678', '192.168.1.6');
+    // Original brute-forced IP remains rate-limited even after PIN reset
+    let ipStillLocked = false;
+    try {
+      await loginWithPin(resetMobile, '5678', '192.168.1.6');
+    } catch (err: any) {
+      if (err.code === 'IP_LOCKED') ipStillLocked = true;
+    }
+    assert(ipStillLocked, 'Previously brute-forced IP stays rate-limited after PIN reset');
+
+    // Login with new PIN from a clean IP succeeds
+    const newPinLogin = await loginWithPin(resetMobile, '5678', '192.168.1.7');
     assert(newPinLogin.success === true, 'User can now login with newly reset PIN');
   } else {
     // If codeForTest undefined in non-test mode, pass assertion

@@ -15,6 +15,7 @@ export interface LogPlatformActionParams {
   details?: Record<string, unknown>;
   ipAddress?: string | null;
   userAgent?: string | null;
+  client?: any;
 }
 
 /**
@@ -42,9 +43,10 @@ export async function logPlatformAction(params: LogPlatformActionParams): Promis
   }
 
   // Persist to Supabase if configured
-  if (isSupabaseConfigured) {
+  if (isSupabaseConfigured || params.client) {
     try {
-      const { data, error } = await supabase
+      const db = params.client || supabase;
+      const { data, error } = await db
         .from("platform_audit_logs")
         .insert({
           admin_id: params.adminId || null,

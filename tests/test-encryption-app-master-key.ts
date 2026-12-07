@@ -2,7 +2,9 @@
  * Unit Tests for AES-256-GCM Encryption with APP_MASTER_KEY
  */
 
-import { encrypt, decrypt, getMasterKey } from '../src/utils/encryption';
+process.env.NODE_ENV = 'test';
+
+import { encrypt, decrypt, getMasterKey, rotateCiphertext } from '../src/utils/encryption';
 import crypto from 'crypto';
 
 let passed = 0;
@@ -30,7 +32,7 @@ async function runTests() {
   // 2. Round-trip Encryption & Decryption
   const testAadhaar = '548912345678';
   const encResult = encrypt(testAadhaar);
-  assert(encResult.packed.split(':').length === 3, 'Packed format contains iv:tag:ciphertext');
+  assert(encResult.packed.startsWith('v2:') && encResult.packed.split(':').length === 5, 'Packed format contains v2:keyId:iv:tag:ciphertext');
   assert(encResult.ciphertext !== testAadhaar, 'Ciphertext is not plaintext');
 
   const decrypted = decrypt(encResult.packed);
@@ -92,6 +94,53 @@ async function runTests() {
   const encSecret = encrypt(secretPayload);
   const decSecret = decrypt(encSecret.packed);
   assert(decSecret === secretPayload, 'JSON and API secrets payload round-trip preserved');
+
+  // 8. Production missing / invalid APP_MASTER_KEY fails closed + legacy key rotation
+  const prevEnv = process.env.NODE_ENV;
+  const prevMasterKey = process.env.APP_MASTER_KEY;
+  const prevPrevKey = process.env.APP_MASTER_KEY_PREVIOUS;
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.APP_MASTER_KEY;
+    let missingThrew = false;
+    try {
+      getMasterKey();
+    } catch {
+      missingThrew = true;
+    }
+    assert(missingThrew, 'Production fails closed when APP_MASTER_KEY is missing');
+
+    process.env.APP_MASTER_KEY = Buffer.from('too-short').toString('base64');
+    let shortThrew = false;
+    try {
+      getMasterKey();
+    } catch {
+      shortThrew = true;
+    }
+    assert(shortThrew, 'Rejects APP_MASTER_KEY shorter than 32 bytes');
+
+    // Legacy 3-part iv:tag:ciphertext + APP_MASTER_KEY_PREVIOUS rotation check
+    const legacyKey = crypto.randomBytes(32);
+    const newKey = crypto.randomBytes(32);
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', legacyKey, iv);
+    const ct = Buffer.concat([cipher.update('legacy-secret-value', 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const legacyPacked = `${iv.toString('hex')}:${tag.toString('hex')}:${ct.toString('hex')}`;
+
+    process.env.APP_MASTER_KEY = newKey.toString('base64');
+    process.env.APP_MASTER_KEY_PREVIOUS = legacyKey.toString('base64');
+    assert(decrypt(legacyPacked) === 'legacy-secret-value', 'Decrypts legacy ciphertext via APP_MASTER_KEY_PREVIOUS');
+    const rotated = rotateCiphertext(legacyPacked);
+    delete process.env.APP_MASTER_KEY_PREVIOUS;
+    assert(decrypt(rotated.packed) === 'legacy-secret-value', 'Rotated v2 ciphertext decrypts with active key alone');
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+    if (prevMasterKey !== undefined) process.env.APP_MASTER_KEY = prevMasterKey;
+    else delete process.env.APP_MASTER_KEY;
+    if (prevPrevKey !== undefined) process.env.APP_MASTER_KEY_PREVIOUS = prevPrevKey;
+    else delete process.env.APP_MASTER_KEY_PREVIOUS;
+  }
 
   console.log('============================================================');
   console.log(`Results: ${passed} passed, ${failed} failed`);

@@ -271,19 +271,16 @@ export default function Subscription() {
             amount: pricingCalculation?.formattedTotal || "₹0.00",
           });
 
-          // Sync local subscription state
+          // Advance onboarding step cleanly (paid subscription already activated server-side)
           try {
-            await selectSchoolPlan({
+            const { saveSubscriptionSetupProgress } = await import("../../services/subscriptionService");
+            await saveSubscriptionSetupProgress({
               schoolId: school.id,
               userId: user.id,
-              planSlug: selectedPlanSlug,
-              billingCycle,
-              startTrial: false, // Paid activation!
-              notes: `Razorpay verified: ${paymentData.razorpay_payment_id} | Terms accepted: ${acceptedAt}`,
               preserveAdminSession: isNewSchoolMode,
             });
           } catch (cacheErr) {
-            console.warn("Local subscription sync note:", cacheErr);
+            console.warn("Onboarding step advance note:", cacheErr);
           }
 
           if (isNewSchoolMode) {

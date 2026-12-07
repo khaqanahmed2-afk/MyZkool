@@ -292,6 +292,7 @@ export default function ParentPayPage() {
           contact: context.parent_mobile || "",
         },
         themeColor: "#2158E0",
+        parentSessionToken: sessionTokenRef.current,
         onSuccess: async (_verifyResult, paymentData) => {
           try {
             // Finalise capture in DB & generate official receipts

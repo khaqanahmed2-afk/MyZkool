@@ -16,6 +16,7 @@ export interface AuditEntry {
   before?: any;
   after?: any;
   ip?: string;
+  client?: any;
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -49,7 +50,8 @@ export async function createAuditLogEntry(entry: AuditEntry): Promise<number> {
         }
       }
 
-      const { error } = await supabase.from('audit_logs').insert({
+      const db = entry.client || supabase;
+      const { error } = await db.from('audit_logs').insert({
         school_id: entry.schoolId,
         actor_id: cleanActorId,
         action: entry.action,

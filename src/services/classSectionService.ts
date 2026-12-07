@@ -1200,7 +1200,6 @@ export async function saveAllClassesAndSections({
 
       if (!preserveAdminSession) {
         const profileUpdate = {
-          school_id: schoolId,
           current_onboarding_step: "/onboarding/subscription",
           updated_at: timestamp,
         };
